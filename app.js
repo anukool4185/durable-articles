@@ -111,12 +111,27 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-addEventListener('appinstalled', () => { installEvt = null; $$('[data-install]').forEach(x => x.remove()); if ($('#done')) $('#done').hidden = false; toast('ติดตั้งแอปแล้ว'); });
+addEventListener('appinstalled', () => { installEvt = null; vInstalled(); });
+// คอมพิวเตอร์: Chrome ย้ายแท็บนี้เข้าไปในหน้าต่างแอปให้เอง จึงเข้าระบบต่อได้เลย
+matchMedia('(display-mode: standalone)').addEventListener('change', e => { if (e.matches && $('#installed, #skip')) enterApp(); });
+function enterApp() { history.replaceState(null, '', location.pathname + '#/list'); S.ready = true; boot(); }
+function vInstalled() {
+  if (standalone()) return enterApp();
+  S.ready = false;
+  const android = /Android/i.test(navigator.userAgent), url = location.origin + location.pathname;
+  // ลิงก์แบบ intent ขอให้ Android เปิดแอปที่เพิ่งติดตั้ง ถ้าเปิดไม่ได้จะกลับมาที่เว็บ
+  const open = `intent://${location.host}${location.pathname}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  $('#app').innerHTML = `<div class="center" id="installed" style="margin-top:4vh;text-align:center"><img class="logo" src="logo.png" alt="ครุภัณฑ์ ธนารักษ์พื้นที่กาญจนบุรี"><h1>ติดตั้งแอปแล้ว</h1>
+    <p class="soft">${android ? 'ถ้ากดแล้วยังไม่เปิดเป็นแอป ให้รอสักครู่ แล้วแตะไอคอน "ครุภัณฑ์" บนหน้าจอโทรศัพท์' : 'เปิดจากไอคอน "ครุภัณฑ์" บนเครื่อง แล้วปิดหน้านี้ได้เลย'}</p>
+    ${android ? `<a class="btn" id="openapp" href="${esc(open)}" style="width:100%;min-height:64px;font-size:1.25rem;font-weight:600;background:var(--scan);border-color:var(--scan);color:#2b1f00">เปิดแอป</a>` : ''}
+    <p style="margin-top:18px"><a href="#/list" id="stay">ใช้งานในเบราว์เซอร์ต่อ</a></p></div>`;
+  $('#stay').onclick = e => { e.preventDefault(); enterApp(); };
+}
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ใช้เป็นเว็บปกติได้ */ });
 const installBar = () => standalone() || !S.user ? '' : `<a href="#/install" data-install class="ibar" style="display:none;align-items:center;justify-content:center;gap:8px;min-height:48px;margin-bottom:14px;border-radius:8px;background:var(--scan);color:#2b1f00;font-weight:600;text-decoration:none"><span style="width:22px;height:22px;display:inline-flex">${svg('down')}</span>ติดตั้งแอปบนเครื่องนี้</a>`;
 const installCard = () => '<div id="inst"></div>';
@@ -135,11 +150,10 @@ function vInstallPage() {
   S.ready = false;
   const line = /\bLine\//i.test(navigator.userAgent);
   $('#app').innerHTML = `<div class="center" style="margin-top:4vh;text-align:center"><img class="logo" src="logo.png" alt="ครุภัณฑ์ ธนารักษ์พื้นที่กาญจนบุรี">
-    ${isIOS() && !line ? `<div class="card" style="text-align:left"><h2>ติดตั้งบน iPhone / iPad</h2><ol class="steps" style="font-size:1.1rem"><li>กดปุ่มแชร์ <svg viewBox="0 0 24 24" width="26" height="26" style="vertical-align:-6px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> ของเบราว์เซอร์</li><li>เลื่อนลง เลือก <b>เพิ่มไปยังหน้าจอโฮม</b></li><li style="margin-bottom:0">กด <b>เพิ่ม</b> ที่มุมขวาบน</li></ol></div>`
+    ${isIOS() && !line ? `<div class="card" style="text-align:left"><h2>ติดตั้งบน iPhone / iPad</h2><ol class="steps" style="font-size:1.1rem"><li>กดปุ่มแชร์ <svg viewBox="0 0 24 24" width="26" height="26" style="vertical-align:-6px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> ของเบราว์เซอร์</li><li>เลื่อนลง เลือก <b>เพิ่มไปยังหน้าจอโฮม</b></li><li>กด <b>เพิ่ม</b> ที่มุมขวาบน</li><li style="margin-bottom:0">ปิดหน้านี้ แล้วแตะไอคอน <b>ครุภัณฑ์</b> บนหน้าจอโฮม</li></ol></div>`
       : '<a href="#/install" data-install class="btn" style="width:100%;min-height:64px;font-size:1.25rem;font-weight:600;background:var(--scan);border-color:var(--scan);color:#2b1f00">ติดตั้งแอป</a>'}
-    <p id="done" hidden><b>ติดตั้งแล้ว</b> เปิดจากไอคอน "ครุภัณฑ์" บนเครื่องได้เลย</p>
     <p style="margin-top:18px"><a href="#/list" id="skip">ใช้งานผ่านเว็บโดยไม่ติดตั้ง</a></p></div>`;
-  $('#skip').onclick = e => { e.preventDefault(); history.replaceState(null, '', location.pathname + '#/list'); S.ready = true; boot(); };
+  $('#skip').onclick = e => { e.preventDefault(); enterApp(); };
 }
 let installing = false;
 async function doInstall() {
