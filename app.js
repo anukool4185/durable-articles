@@ -111,13 +111,14 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
 addEventListener('appinstalled', () => { installEvt = null; $$('[data-install]').forEach(x => x.remove()); toast('ติดตั้งแอปแล้ว'); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ใช้เป็นเว็บปกติได้ */ });
+const installBar = () => standalone() || !S.user ? '' : `<a href="#/install" data-install class="ibar" style="display:none;align-items:center;justify-content:center;gap:8px;min-height:48px;margin-bottom:14px;border-radius:8px;background:var(--scan);color:#2b1f00;font-weight:600;text-decoration:none"><span style="width:22px;height:22px;display:inline-flex">${svg('down')}</span>ติดตั้งแอปบนเครื่องนี้</a>`;
 const installCard = () => '<div id="inst"></div>';
 function bindInstall() {
   const b = $('#inst'); if (!b || standalone()) return;
@@ -139,6 +140,7 @@ async function doInstall() {
     }
     if (/FBAN|FBAV|Instagram/i.test(ua)) return say('เบราว์เซอร์ในแอปนี้ติดตั้งไม่ได้ ให้กดเมนู ⋯ แล้วเลือกเปิดใน Chrome หรือ Safari จากนั้นกด "ติดตั้งแอป" อีกครั้ง');
     if (isIOS()) return say('<b>iPhone / iPad ต้องเพิ่มเองอีก 2 ขั้น</b><ol style="margin:6px 0 0;padding-left:1.4rem"><li>กดปุ่มแชร์ <svg viewBox="0 0 24 24" width="20" height="20" style="vertical-align:-4px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> ของเบราว์เซอร์</li><li>เลือก "เพิ่มไปยังหน้าจอโฮม" แล้วกด "เพิ่ม"</li></ol>');
+    if (/Macintosh/.test(ua) && /Safari\//.test(ua) && !/Chrome|Chromium|Edg|Firefox/.test(ua)) return say('ใน Safari บน Mac ให้ไปที่เมนู ไฟล์ แล้วเลือก "เพิ่มไปยัง Dock"');
     if (!installEvt) toast('กำลังเตรียมติดตั้ง…');
     for (let i = 0; i < 15 && !installEvt; i++) await new Promise(ok => setTimeout(ok, 200)); // เผื่อเบราว์เซอร์ยังเตรียมไม่เสร็จ
     $('#toast').className = '';
@@ -156,10 +158,10 @@ function page(html, on) {
   if (S.user) nav.push(['new', 'เพิ่ม', 'plus'], ['labels', 'พิมพ์ป้าย', 'print']);
   nav.push(isAdmin() ? ['settings', 'ตั้งค่า', 'gear'] : S.user ? ['account', 'บัญชี', 'user'] : ['login', 'เข้าสู่ระบบ', 'user']);
   const a = ([h, t, i], c) => `<a href="#/${h}" class="${c || ''} ${on === h ? 'on' : ''}">${svg(i)}${t}</a>`;
-  $('#app').innerHTML = `<style>@media(max-width:820px){.inst-u{display:none}}</style><div class="shell"><nav class="side" aria-label="เมนูหลัก">
+  $('#app').innerHTML = `<style>@media(max-width:820px){.inst-u{display:none}.ibar{display:flex!important}}</style><div class="shell"><nav class="side" aria-label="เมนูหลัก">
     <div class="org"><img src="icon-192.png" alt=""><b>ระบบครุภัณฑ์</b><span>${esc(S.orgName)}</span></div>
     ${a(['scan', 'สแกน', 'scan'], 'scan')}${nav.map(x => a(x)).join('')}${standalone() ? '' : `<a href="#/install" data-install class="${S.user ? 'inst-u' : ''}">${svg('down')}ติดตั้งแอป</a>`}
-    <div class="who">${S.user ? `${esc(S.user.name)}<br><a href="#/account" style="display:inline;padding:0;text-decoration:underline">บัญชีของฉัน</a>` : 'ผู้เยี่ยมชม'}</div></nav><main>${html}</main></div>`;
+    <div class="who">${S.user ? `${esc(S.user.name)}<br><a href="#/account" style="display:inline;padding:0;text-decoration:underline">บัญชีของฉัน</a>` : 'ผู้เยี่ยมชม'}</div></nav><main>${installBar()}${html}</main></div>`;
 }
 const routes = { list: vList, a: vAsset, new: () => vForm(), edit: vForm, scan: vScan, labels: vLabels, settings: vSettings, login: vLogin, account: vAccount };
 const GUEST = ['list', 'a', 'scan', 'login'];
