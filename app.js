@@ -118,7 +118,7 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.10', SCRIPT_VERSION = '1.2';
+const APP_VERSION = '1.11', SCRIPT_VERSION = '1.2';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -851,7 +851,7 @@ function bindOutFmt(cb) {
 }
 function parseNum(v) { if (v === '' || v == null) return ''; const s = arab(v).replace(/,/g, '').replace(/\s*(บาท|ปี|฿|\.-|-)\s*$/, '').trim(); return s !== '' && isFinite(s) && +s >= 0 ? +s : null; }
 function sImport() {
-  let wb, rows, headRow = 0, heads = [], map = {}, dfmt = {}, serMode = 'asis', outFmt = fmtOf(S.dateFmt).p + '|' + fmtOf(S.dateFmt).st;
+  let wb, rows, sheetName = '', fix = {}, okay = new Set(), editing = 0, issShown = 50, opt = null, headRow = 0, heads = [], map = {}, dfmt = {}, serMode = 'asis', outFmt = fmtOf(S.dateFmt).p + '|' + fmtOf(S.dateFmt).st;
   $('#st').innerHTML = `<div class="card"><h2>1. เลือกไฟล์ Excel</h2><input type="file" id="file" accept=".xlsx,.xls,.csv"><p class="soft small" style="margin-bottom:0">ไม่จำเป็นต้องมีครบทุกคอลัมน์ ต้องมีอย่างน้อยเลขที่ครุภัณฑ์ ส่วนที่ขาดเติมภายหลังได้</p></div>${S.assets.length ? `<p class="note">ในระบบมีอยู่แล้ว ${S.assets.length.toLocaleString()} รายการ ถ้าต้องการลบของเดิมแล้วเริ่มใหม่ ไปที่ <a href="#/settings/data">จัดการข้อมูล</a></p>` : ''}<div id="im"></div>`;
   $('#file').onchange = async ev => {
     const file = ev.target.files[0]; if (!file) return; $('#im').innerHTML = '<p class="soft">กำลังอ่านไฟล์…</p>';
@@ -873,7 +873,7 @@ function sImport() {
     } else headRow = hr;
     const width = rows.reduce((m, r) => Math.max(m, r.length), 0);
     heads = Array.from({ length: width }, (_, i) => String((rows[headRow] || [])[i] ?? '').trim() || `คอลัมน์ ${XLSX.utils.encode_col(i)}`);
-    map = autoMatch(heads); dfmt = {}; draw(name);
+    map = autoMatch(heads); dfmt = {}; sheetName = name; fix = {}; okay = new Set(); editing = 0; issShown = 50; opt = null; draw(name);
   };
   const body = () => rows.slice(headRow + 1).map((r, i) => ({ r, line: headRow + i + 2 })).filter(x => x.r.some(v => String(v).trim() !== ''));
   const draw = name => {
@@ -889,6 +889,7 @@ function sImport() {
     $('#ws').onchange = e => pick(e.target.value); $('#hr').onchange = e => pick(name, Math.max(0, (+e.target.value || 1) - 1));
     const samples = () => FIELDS.forEach(([k]) => { $('#sm-' + k).textContent = map[k] === undefined ? '' : k === 'acquired' ? 'ดูขั้นที่ 3' : sample(map[k]); });
     $$('[data-m]').forEach(s => s.onchange = () => { s.value === '' ? delete map[s.dataset.m] : map[s.dataset.m] = +s.value; samples(); if (s.dataset.m === 'acquired') { dfmt = {}; dateCard(); } check(); });
+    if (opt) { $('#dup').value = opt.dup; $('#dst').value = opt.dst; $('#fy').checked = opt.fy; }
     ['dup', 'dst', 'fy'].forEach(i => $('#' + i).onchange = check); samples(); dateCard(); check();
   };
   const readDate = v => { const x = splitDate(v); return !x ? null : x.ser ? readSerial(x.ser, serMode) : readParts(x.t, dfmt[sigOf(x)].p); };
@@ -914,39 +915,84 @@ function sImport() {
     if ($('#serm')) { $('#serm').value = serMode; $('#serm').onchange = () => { serMode = $('#serm').value; ex('ser'); check(); }; }
     bindOutFmt(v => { outFmt = v; });
   };
+  // ---- แถวที่มีปัญหา: ยืนยันนำเข้า หรือแก้ไขก่อน (fix = เฉพาะช่องที่แก้, okay = ข้อปัญหาที่ยืนยันแล้ว) ----
   const build = () => {
-    const out = [], warn = [], seen = {}, have = new Set(S.assets.map(a => a.no));
+    const ready = [], issues = [], seen = {}, have = new Set(S.assets.map(a => a.no)), skip = $('#dup').value === 'skip';
     let dup = 0;
     body().forEach(({ r, line }) => {
-      const d = {};
+      const d = {}, pr = [], e = fix[line] || {}, bad = (k, msg, fatal) => pr.push({ k, msg, fatal, raw: map[k] === undefined ? '' : r[map[k]] });
       Object.entries(map).forEach(([k, i]) => {
-        let v = r[i]; if (v == null || String(v).trim() === '') return;
+        let v = r[i]; if (k in e || v == null || String(v).trim() === '') return;
         if (k === 'no') v = normNo(v);
-        else if (k === 'acquired') { const p = readDate(v); if (!p) { warn.push([line, `อ่านวันที่ "${v}" ไม่ได้ จะเว้นว่างไว้`]); return; } v = p; }
-        else if (k === 'price' || k === 'life') { const p = parseNum(v); if (p === null) { warn.push([line, `อ่าน${LABEL[k]} "${v}" ไม่ได้ จะเว้นว่างไว้`]); return; } v = p; }
+        else if (k === 'acquired') { const p = readDate(v); if (!p) { bad(k, `อ่านวันที่ "${v}" ไม่ได้`); return; } v = p; }
+        else if (k === 'price' || k === 'life') { const p = parseNum(v); if (p === null) { bad(k, `อ่าน${LABEL[k]} "${v}" ไม่ได้`); return; } v = p; }
         else v = String(v).replace(/\s+/g, ' ').trim();
-        if (k === 'year') { v = arab(v).replace(/\D/g, ''); if (v.length === 2) v = '25' + v; if (/^20\d\d$/.test(v)) v = String(+v + 543); if (!/^25\d\d$/.test(v)) { warn.push([line, 'อ่านปีงบประมาณไม่ได้ จะเว้นว่างไว้']); return; } }
+        if (k === 'year') { const w = v; v = arab(v).replace(/\D/g, ''); if (v.length === 2) v = '25' + v; if (/^20\d\d$/.test(v)) v = String(+v + 543); if (!/^25\d\d$/.test(v)) { bad(k, `อ่านปีงบประมาณ "${w}" ไม่ได้`); return; } }
         d[k] = v;
       });
-      if (!d.no) { warn.push([line, 'ไม่มีเลขที่ครุภัณฑ์ จะไม่นำเข้า']); return; }
-      if (!/^[0-9A-Za-z][0-9A-Za-z\-/.]*$/.test(d.no)) { warn.push([line, `เลขที่ "${d.no}" มีอักขระที่ใช้ไม่ได้ จะไม่นำเข้า`]); return; }
-      if (seen[d.no]) { warn.push([line, `เลขที่ ${d.no} ซ้ำกับแถว ${seen[d.no]} ในไฟล์ จะไม่นำเข้า`]); return; }
-      seen[d.no] = line; const old = have.has(d.no); if (old) dup++;
-      if ($('#fy').checked && !d.year && d.acquired) d.year = fiscal(d.acquired);
-      if (!d.status && $('#dst').value && !old) d.status = $('#dst').value;
-      out.push({ line, data: d });
+      Object.entries(e).forEach(([k, v]) => { if (v !== '') d[k] = v; });
+      const old = have.has(d.no);
+      if (!d.no) bad('no', 'ไม่มีเลขที่ครุภัณฑ์', true);
+      else if (!/^[0-9A-Za-z][0-9A-Za-z\-/.]*$/.test(d.no)) bad('no', `เลขที่ "${d.no}" มีอักขระที่ใช้ไม่ได้`, true);
+      else if (seen[d.no]) bad('no', `เลขที่ ${d.no} ซ้ำกับแถว ${seen[d.no]} ในไฟล์`, true);
+      else seen[d.no] = line;
+      const fatal = pr.some(x => x.fatal), quiet = old && skip && !fatal; // มีในระบบแล้วและเลือก "ข้าม" จึงไม่ต้องถาม
+      const sig = line + '|' + pr.map(x => x.msg).join('|'), row = { line, data: d, pr, sig, fatal, ok: !fatal && okay.has(sig), edited: line in fix };
+      if (!quiet && (pr.length || row.edited)) issues.push(row);
+      if (pr.length && !quiet && !row.ok) return;
+      if (old) dup++;
+      const out = { ...d };
+      if ($('#fy').checked && !out.year && out.acquired) out.year = fiscal(out.acquired);
+      if (!out.status && $('#dst').value && !old) out.status = $('#dst').value;
+      ready.push({ line, data: out });
     });
-    const fresh = Object.entries(LOOK).map(([k, [t, f]]) => [t, [...new Set(out.map(o => o.data[f]).filter(Boolean))].filter(v => !S.lookups[k].some(x => x.name === String(v)))]).filter(x => x[1].length);
-    return { out, warn, dup, fresh };
+    const fresh = Object.entries(LOOK).map(([k, [t, f]]) => [t, [...new Set(ready.map(o => o.data[f]).filter(Boolean))].filter(v => !S.lookups[k].some(x => x.name === String(v)))]).filter(x => x[1].length);
+    return { ready, issues, dup, fresh };
   };
+  const held = x => x.pr.length > 0 && !x.ok;
+  const editForm = x => `<form data-ef="${x.line}" style="margin-top:12px"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px">${FIELDS.map(([k, l]) => {
+    const p = x.pr.find(y => y.k === k), look = Object.keys(LOOK).find(y => LOOK[y][1] === k), type = k === 'acquired' ? 'date' : k === 'price' || k === 'life' ? 'number' : 'text';
+    return `<label class="f"><span>${l}${k === 'no' ? ' *' : ''}</span><input name="${k}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(x.data[k])}" ${look && k !== 'year' ? `list="dl-${look}"` : ''} autocomplete="off" ${p ? 'style="border:2px solid var(--bad)"' : ''}><small>${p ? `<span style="color:var(--bad)">ในไฟล์: ${esc(p.raw) || '(ว่าง)'}</span> ` : ''}${k === 'acquired' ? `<span data-dh>${esc(fullDate(x.data.acquired))}</span>` : ''}</small></label>`;
+  }).join('')}</div><p class="note bad" data-ee hidden style="margin:10px 0 0"></p><div class="row" style="margin-top:12px"><button class="btn pri">บันทึกการแก้ไข</button><button type="button" class="btn" data-ec>ยกเลิก</button></div></form>`;
+  const issueHtml = x => `<li data-line="${x.line}" style="border:1px solid var(--line);border-left:5px solid ${held(x) ? 'var(--scan)' : '#3d8b6d'};border-radius:8px;background:#fff;padding:12px 14px;margin-bottom:10px;list-style:none">
+    <div><b>แถว ${x.line}</b> <span class="mono">${esc(x.data.no)}</span> ${esc(x.data.name)}</div>
+    ${x.pr.map(p => `<div ${x.ok ? '' : 'style="color:var(--bad)"'}>${esc(p.msg)}${p.fatal ? '' : ' <span class="soft">— ถ้ายืนยัน ช่องนี้จะเว้นว่าง</span>'}</div>`).join('')}
+    ${editing === x.line ? editForm(x) : `<div class="row" style="margin-top:8px">${x.pr.length ? (x.ok ? '<b style="color:#1f6b4f">✓ ยืนยันแล้ว จะนำเข้า</b><button class="btn" data-un>ยกเลิกการยืนยัน</button>' : x.fatal ? '<span class="soft small">ต้องแก้ไขก่อน จึงจะนำเข้าได้</span>' : '<button class="btn pri" data-ok>ยืนยันการนำเข้า</button>') : '<b style="color:#1f6b4f">✓ แก้ไขแล้ว จะนำเข้า</b>'}<button class="btn" data-ed>${x.edited ? 'แก้ไขอีกครั้ง' : 'แก้ไขข้อมูลก่อนนำเข้า'}</button>${x.edited ? '<button class="btn" data-rs>คืนค่าตามไฟล์</button>' : ''}</div>`}</li>`;
   const check = () => {
     if (map.no === undefined) { $('#chk').innerHTML = '<p class="note warn">กรุณาจับคู่คอลัมน์ "เลขที่ครุภัณฑ์" ก่อน</p>'; return; }
-    const { out, warn, dup, fresh } = build();
-    $('#chk').innerHTML = `<div class="card"><h2>5. ตรวจก่อนนำเข้า</h2><p>พร้อมนำเข้า <b>${(out.length - dup).toLocaleString()}</b> รายการใหม่${dup ? ` · มีในระบบแล้ว <b>${dup}</b> รายการ` : ''}</p>
+    const { ready, issues, dup, fresh } = build(), wait = issues.filter(held), can = wait.filter(x => !x.fatal), y = scrollY, skip = $('#dup').value === 'skip', n = ready.length - (skip ? dup : 0);
+    $('#chk').innerHTML = `<div class="card"><h2>5. ตรวจก่อนนำเข้า</h2><p>พร้อมนำเข้า <b>${(ready.length - dup).toLocaleString()}</b> รายการใหม่${dup ? ` · มีในระบบแล้ว <b>${dup.toLocaleString()}</b> รายการ${skip ? ' (จะข้าม)' : ''}` : ''}</p>
     ${fresh.length ? `<p>จะเพิ่มในหน้าตั้งค่าให้อัตโนมัติ:</p><ul class="small">${fresh.map(([t, v]) => `<li>${t} ${v.length} รายการ: ${esc(v.slice(0, 12).join(', '))}${v.length > 12 ? ' …' : ''}</li>`).join('')}</ul>` : ''}
-    ${warn.length ? `<details class="note warn"><summary>ข้อควรตรวจ ${warn.length} จุด</summary><ul class="small">${warn.slice(0, 200).map(w => `<li>แถว ${w[0]}: ${esc(w[1])}</li>`).join('')}${warn.length > 200 ? `<li>และอีก ${warn.length - 200} จุด</li>` : ''}</ul></details>` : ''}
-    <button class="btn pri" id="doimp" ${out.length ? '' : 'disabled'}>นำเข้าข้อมูล</button></div>`;
+    ${issues.length ? `<div style="margin:16px 0"><h3 style="font-size:1rem;margin:0 0 6px">แถวที่มีปัญหา ${issues.length.toLocaleString()} แถว · รอยืนยันหรือแก้ไข <span id="nwait">${wait.length.toLocaleString()}</span> แถว</h3>
+    ${can.length > 1 ? `<p><button class="btn" id="okall">ยืนยันการนำเข้าทั้งหมดที่ยืนยันได้ (${can.length.toLocaleString()} แถว)</button></p>` : ''}
+    <ul style="margin:0;padding:0" id="iss">${issues.slice(0, issShown).map(issueHtml).join('')}</ul>${issues.length > issShown ? `<button class="btn" id="imore">แสดงเพิ่ม (เหลือ ${issues.length - issShown})</button>` : ''}</div>` : ''}
+    ${['kinds', 'categories', 'sources', 'depts', 'statuses', 'persons'].map(k => `<datalist id="dl-${k}">${S.lookups[k].map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>`).join('')}
+    ${wait.length ? `<p class="note warn">อีก ${wait.length.toLocaleString()} แถวยังไม่ได้ยืนยันหรือแก้ไข จะยังไม่ถูกนำเข้าในรอบนี้</p>` : ''}
+    <button class="btn pri" id="doimp" ${n ? '' : 'disabled'}>นำเข้า ${n.toLocaleString()} รายการ</button></div>`;
+    scrollTo(0, y);
+    const by = new Map(issues.map(x => [x.line, x]));
+    if ($('#okall')) $('#okall').onclick = () => { can.forEach(x => okay.add(x.sig)); check(); };
+    if ($('#imore')) $('#imore').onclick = () => { issShown += 100; check(); };
+    $$('#iss > li').forEach(li => {
+      const x = by.get(+li.dataset.line), on = (s, f) => { const b = $(s, li); if (b) b.onclick = f; };
+      on('[data-ok]', () => { okay.add(x.sig); check(); }); on('[data-un]', () => { okay.delete(x.sig); check(); });
+      on('[data-ed]', () => { editing = x.line; check(); const bad = x.pr[0] && $(`[data-ef] [name="${x.pr[0].k}"]`); if (bad) bad.focus(); });
+      on('[data-rs]', () => { delete fix[x.line]; check(); }); on('[data-ec]', () => { editing = 0; check(); });
+      const form = $('[data-ef]', li); if (!form) return; const f = form.elements;
+      f.acquired.onchange = () => { let v = f.acquired.value; if (+v.slice(0, 4) > 2400) f.acquired.value = v = isoDate(+v.slice(0, 4), +v.slice(5, 7), +v.slice(8)); $('[data-dh]', form).textContent = fullDate(v); };
+      form.onsubmit = ev => {
+        ev.preventDefault(); const e = { ...(fix[x.line] || {}) }, stop = m => { $('[data-ee]', form).textContent = m; $('[data-ee]', form).hidden = false; };
+        for (const [k] of FIELDS) {
+          let v = f[k].value.trim(); if (k === 'no') v = normNo(v); else if (k === 'year') v = arab(v); else if (v !== '' && (k === 'price' || k === 'life')) v = +v;
+          if (k === 'year' && v && !/^25\d\d$/.test(v)) return stop('ปีงบประมาณต้องเป็น พ.ศ. 4 หลัก เช่น 2569');
+          if (String(v) !== String(x.data[k] ?? '') || x.pr.some(p => p.k === k && !p.fatal)) e[k] = v; // เก็บเฉพาะช่องที่แก้หรือช่องที่มีปัญหา
+        }
+        if (!e.no && !x.data.no) return stop('กรุณาใส่เลขที่ครุภัณฑ์');
+        if (Object.keys(e).length) fix[x.line] = e; editing = 0; check();
+      };
+    });
     $('#doimp').onclick = e => busy(e.target, async () => {
+      if (editing) throw new Error(`แถว ${editing} ยังแก้ไขค้างอยู่ กรุณากดบันทึกการแก้ไขหรือยกเลิกก่อน`);
       if (map.acquired !== undefined) {
         if (!outFmt || Object.entries(dfmt).some(([, x]) => !okParts(x.p))) throw new Error('ขั้นที่ 3: แต่ละแบบต้องมีวันที่ เดือน และปี อย่างละหนึ่งส่วน');
         const cur = fmtOf(S.dateFmt); if (outFmt !== cur.p + '|' + cur.st) {
@@ -954,11 +1000,13 @@ function sImport() {
           await api('saveMeta', { dateFmt: outFmt });
         }
       }
-      const r = await api('importAssets', { rows: out, dupMode: $('#dup').value }); await load();
-      const miss = S.assets.filter(a => missing(a).length).length;
+      const r = await api('importAssets', { rows: ready, dupMode: $('#dup').value }); await load();
+      const miss = S.assets.filter(a => missing(a).length).length; opt = { dup: $('#dup').value, dst: $('#dst').value, fy: $('#fy').checked };
       $('#im').innerHTML = `<div class="card"><h2>นำเข้าเสร็จแล้ว</h2><p>เพิ่มใหม่ <b>${r.added.toLocaleString()}</b> · ปรับปรุง <b>${r.updated}</b> · ข้าม <b>${r.skipped}</b>${r.errors.length ? ` · ไม่สำเร็จ <b>${r.errors.length}</b>` : ''}</p>${r.errors.length ? `<ul class="small">${r.errors.slice(0, 100).map(x => `<li>แถว ${esc(x.line)}: ${esc(x.error)}</li>`).join('')}</ul>` : ''}
-      <button class="btn pri" id="gm">ดูรายการที่ข้อมูลยังไม่ครบ (${miss.toLocaleString()})</button></div>`;
+      ${wait.length ? `<p class="note warn">ยังไม่ได้นำเข้า ${wait.length.toLocaleString()} แถว: แถวที่ ${wait.slice(0, 30).map(x => x.line).join(', ')}${wait.length > 30 ? ' …' : ''}</p>` : ''}
+      <div class="row">${wait.length ? '<button class="btn pri" id="gb">กลับไปจัดการแถวที่เหลือ</button>' : ''}<button class="btn ${wait.length ? '' : 'pri'}" id="gm">ดูรายการที่ข้อมูลยังไม่ครบ (${miss.toLocaleString()})</button></div></div>`;
       $('#gm').onclick = () => { S.filter = { status: '*', flag: 'miss' }; S.q = ''; location.hash = '#/list'; };
+      if ($('#gb')) $('#gb').onclick = () => { opt.dup = 'skip'; draw(sheetName); $('#chk').scrollIntoView(); };
     });
   };
 }
