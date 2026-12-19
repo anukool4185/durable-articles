@@ -118,7 +118,7 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.9', SCRIPT_VERSION = '1.2';
+const APP_VERSION = '1.10', SCRIPT_VERSION = '1.2';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -290,24 +290,72 @@ function vAccount() {
 }
 
 // ---------- รายการครุภัณฑ์ ----------
+// ---------- ตัวกรอง (ใช้ทั้งหน้ารายการและหน้าพิมพ์ป้าย) ----------
+const F_LOOK = [['years', 'year'], ['categories', 'category'], ['kinds', 'kind'], ['sources', 'source'], ['depts', 'dept'], ['persons', 'person']];
+const F_TEXT = [['no', 'เลขที่ครุภัณฑ์'], ['name', 'รายการครุภัณฑ์'], ['sourceNo', 'เลขครุภัณฑ์จากแหล่งที่มา']];
+const F_NUM = [['seq', 'ลำดับที่'], ['price', 'ราคาต่อหน่วย (บาท)'], ['life', 'อายุการใช้งาน (ปี)'], ['age', 'อายุการใช้งานปัจจุบัน (ปี)']];
+const F_FLAG = { miss: 'ข้อมูลยังไม่ครบ', old: 'เกินอายุการใช้งาน', ok: 'ยังไม่เกินอายุการใช้งาน' };
+const canSee = k => S.user || !['price', 'person', 'sourceNo'].includes(k);
+const numOf = (a, k) => k === 'age' ? (months(a.acquired) === null ? null : Math.floor(months(a.acquired) / 12)) : a[k] === '' || a[k] == null ? null : Number(a[k]);
+const isMulti = t => /,|ถึง|~/.test(t);
 function filtered(ignoreStatus, f = S.filter, text = S.q) {
-  const q = arab(text).toLowerCase().split(/\s+/).filter(Boolean);
+  const q = arab(text).toLowerCase().split(/\s+/).filter(Boolean), nos = f.tno && isMulti(f.tno) ? new Set(parseNums(f.tno).found) : null;
+  const has = v => v !== undefined && v !== '';
   return S.assets.filter(a => (ignoreStatus || f.status === '*' || (a.status || '') === f.status)
-    && ['year', 'category', 'kind', 'dept', 'source', 'person'].every(k => !f[k] || a[k] === f[k])
-    && (!f.flag || (f.flag === 'miss' ? missing(a).length : overLife(a)))
+    && F_LOOK.every(([, k]) => !f[k] || a[k] === f[k])
+    && F_TEXT.every(([k]) => { const t = f['t' + k]; return !t || (k === 'no' && nos ? nos.has(a) : String(a[k] || '').toLowerCase().includes((k === 'name' ? t.trim() : normNo(t)).toLowerCase())); })
+    && F_NUM.every(([k]) => { const lo = f[k + '0'], hi = f[k + '1']; if (!has(lo) && !has(hi)) return true; const v = numOf(a, k); return v !== null && (!has(lo) || v >= +lo) && (!has(hi) || v <= +hi); })
+    && ((!f.date0 && !f.date1) || (a.acquired && (!f.date0 || a.acquired >= f.date0) && (!f.date1 || a.acquired <= f.date1)))
+    && (!f.blank || a[f.blank] === '' || a[f.blank] == null)
+    && (!f.flag || (f.flag === 'miss' ? missing(a).length : f.flag === 'old' ? overLife(a) : !overLife(a) && a.acquired && a.life !== ''))
     && q.every(w => [a.no, a.name, a.sourceNo, a.person, a.dept, a.kind].some(v => String(v || '').toLowerCase().includes(w))));
+}
+/** เงื่อนไขที่ใช้อยู่ เป็นคู่ [ช่องที่ต้องล้าง, ข้อความ] */
+function describe(f, fmt) {
+  const out = [], rng = (lo, hi) => lo && hi ? (lo === hi ? lo : `${lo}–${hi}`) : lo ? `ตั้งแต่ ${lo}` : `ไม่เกิน ${hi}`;
+  F_LOOK.forEach(([k, n]) => { if (f[n]) out.push([[n], `${LOOK[k][0]}: ${f[n]}`]); });
+  F_TEXT.forEach(([k, t]) => { if (f['t' + k]) out.push([['t' + k], `${t}: ${f['t' + k]}`]); });
+  if (f.date0 || f.date1) out.push([['date0', 'date1'], 'วันที่ได้มา: ' + rng(thDate(f.date0, fmt), thDate(f.date1, fmt))]);
+  F_NUM.forEach(([k, t]) => { const s = x => x === undefined || x === '' ? '' : Number(x).toLocaleString('th-TH'), lo = s(f[k + '0']), hi = s(f[k + '1']); if (lo || hi) out.push([[k + '0', k + '1'], `${t}: ${rng(lo, hi)}`]); });
+  if (f.blank) out.push([['blank'], `ยังไม่ได้กรอก: ${LABEL[f.blank]}`]);
+  if (f.flag) out.push([['flag'], F_FLAG[f.flag]]);
+  return out;
+}
+function filterHtml(f) {
+  const v = k => esc(f[k] ?? ''), two = (k, t, type, x = '') => `<div class="f" role="group" aria-label="${t}"><span style="display:block;font-size:.9rem;font-weight:600;margin-bottom:4px">${t}</span><div style="display:flex;gap:6px;align-items:center"><input type="${type}" data-f="${k}0" value="${v(k + '0')}" ${x} aria-label="${t} จาก" placeholder="จาก"><span>–</span><input type="${type}" data-f="${k}1" value="${v(k + '1')}" ${x} aria-label="${t} ถึง" placeholder="ถึง"></div><small class="soft" id="fh-${k}"></small></div>`;
+  return `<details class="card" id="fbox" style="margin:10px 0;padding:12px 16px" ${f.open ? 'open' : ''}><summary><b>ตัวกรองทุกช่องข้อมูล</b> <span id="fn"></span></summary>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:14px;margin-top:14px">
+  ${F_LOOK.filter(x => canSee(x[1])).map(([k, n]) => `<label class="f"><span>${LOOK[k][0]}</span><select data-f="${n}">${opts(k, f[n], 'ทั้งหมด')}</select></label>`).join('')}
+  ${F_TEXT.filter(x => canSee(x[0])).map(([k, t]) => `<label class="f"><span>${t}</span><input data-f="t${k}" value="${v('t' + k)}" autocomplete="off" placeholder="${k === 'no' ? 'บางส่วน หรือ 7440-501-0001 ถึง 0050' : 'พิมพ์บางส่วนได้'}"></label>`).join('')}
+  ${two('date', 'วันที่ได้มา', 'date', 'style="padding:8px 5px;font-size:.875rem;min-width:0"')}${F_NUM.filter(x => canSee(x[0])).map(([k, t]) => two(k, t, 'number', 'min="0" step="any" inputmode="decimal" style="min-width:0"')).join('')}
+  <label class="f"><span>ตรวจสอบ</span><select data-f="flag"><option value="">ทั้งหมด</option>${Object.entries(F_FLAG).filter(x => S.user || x[0] !== 'miss').map(([k, t]) => `<option value="${k}" ${f.flag === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  ${S.user ? `<label class="f"><span>ช่องที่ยังไม่ได้กรอก</span><select data-f="blank"><option value="">ไม่ระบุ</option>${FIELDS.filter(x => x[0] !== 'no').map(([k, l]) => `<option value="${k}" ${f.blank === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}</div></details><div class="row" id="fchips" style="margin:0 0 10px"></div>`;
+}
+/** redraw = วาดเฉพาะรายการ, rebuild = วาดทั้งหน้าหลังล้างเงื่อนไข */
+function bindFilter(f, redraw, rebuild) {
+  const chips = () => {
+    const d = describe(f); $('#fn').textContent = d.length ? `(ใช้อยู่ ${d.length} เงื่อนไข)` : '';
+    $('#fchips').innerHTML = d.map((x, i) => `<button class="btn" data-fx="${i}" style="background:var(--tint)" aria-label="เอาเงื่อนไขออก ${esc(x[1])}">${esc(x[1])} ✕</button>`).join('') + (d.length > 1 ? '<button class="btn" id="fclr">ล้างตัวกรองทั้งหมด</button>' : '');
+    $$('[data-fx]').forEach(b => b.onclick = () => { d[b.dataset.fx][0].forEach(k => delete f[k]); rebuild(); });
+    if ($('#fclr')) $('#fclr').onclick = () => { d.forEach(x => x[0].forEach(k => delete f[k])); rebuild(); };
+    $('#fh-date').textContent = f.date0 || f.date1 ? `${thDate(f.date0) || '…'} ถึง ${thDate(f.date1) || '…'}` : '';
+  };
+  $('#fbox').ontoggle = () => { f.open = $('#fbox').open; };
+  $$('[data-f]').forEach(x => x[x.tagName === 'SELECT' || x.type === 'date' ? 'onchange' : 'oninput'] = () => {
+    if (x.type === 'date' && +x.value.slice(0, 4) > 2400) x.value = isoDate(+x.value.slice(0, 4), +x.value.slice(5, 7), +x.value.slice(8)); // พิมพ์ปีเป็น พ.ศ.
+    f[x.dataset.f] = x.value; chips(); redraw();
+  });
+  chips();
 }
 function vList() {
   const f = S.filter;
   page(`<div class="head"><h1>รายการครุภัณฑ์</h1><div class="row"><button class="btn" id="re">รีเฟรช</button>${S.user ? '<button class="btn" id="xls">ส่งออก Excel</button><button class="btn" id="plist">พิมพ์รายการ</button><a class="btn pri" href="#/new">เพิ่มครุภัณฑ์</a>' : ''}</div></div>
   <div class="tabs" id="tabs"></div>
   <input id="q" type="search" aria-label="ค้นหา" placeholder="ค้นหาเลขที่ ชื่อรายการ ${S.user ? 'ผู้รับผิดชอบ ' : ''}หรือสถานที่" value="${esc(S.q)}">
-  <details ${Object.keys(f).some(k => k !== 'status' && f[k]) ? 'open' : ''} style="margin:10px 0"><summary>ตัวกรองเพิ่มเติม</summary><div class="filters">
-  ${['years', 'categories', 'kinds', 'depts', 'sources', ...(S.user ? ['persons'] : [])].map(k => `<select data-f="${LOOK[k][1]}" aria-label="${LOOK[k][0]}">${opts(k, f[LOOK[k][1]], LOOK[k][0] + ': ทั้งหมด')}</select>`).join('')}
-  <select data-f="flag" aria-label="ตรวจสอบ"><option value="">ตรวจสอบ: ทั้งหมด</option>${S.user ? `<option value="miss" ${f.flag === 'miss' ? 'selected' : ''}>ข้อมูลยังไม่ครบ</option>` : ''}<option value="old" ${f.flag === 'old' ? 'selected' : ''}>เกินอายุการใช้งาน</option></select></div></details>
+  ${filterHtml(f)}
   <div id="rows"></div>`, 'list');
   $('#q').oninput = e => { S.q = e.target.value; S.shown = 100; drawRows(); };
-  $$('[data-f]').forEach(s => s.onchange = () => { f[s.dataset.f] = s.value; S.shown = 100; drawRows(); });
+  bindFilter(f, () => { S.shown = 100; drawRows(); }, () => { S.shown = 100; vList(); });
   $('#re').onclick = e => busy(e.target, async () => { await load(); vList(); });
   if ($('#xls')) $('#xls').onclick = e => busy(e.target, exportXlsx);
   if ($('#plist')) $('#plist').onclick = e => busy(e.target, printList).then(drawPrintBtn);
@@ -519,14 +567,12 @@ function vLabels(tab) {
   pick ? lPick() : lPrint();
 }
 function lPick() {
-  const f = LJ.filter, sel = (k, t) => `<select data-f="${LOOK[k][1]}" aria-label="${t}">${opts(k, f[LOOK[k][1]], t + ': ทั้งหมด')}</select>`;
+  const f = LJ.filter;
   $('#lb').innerHTML = `<p class="soft">กรองแล้วติ๊กเลือก จากนั้นกรองใหม่และติ๊กเพิ่มได้เรื่อยๆ รายการที่ติ๊กไว้จะไม่หาย</p>
   <input id="q" type="search" aria-label="ค้นหา" placeholder="ค้นหาเลขที่ ชื่อรายการ ผู้รับผิดชอบ หรือสถานที่" value="${esc(LJ.q)}">
-  <div class="filters"><select data-f="status" aria-label="สภาพ"><option value="*">สภาพ: ทั้งหมด</option>${S.lookups.statuses.map(s => `<option ${s.name === f.status ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-  ${[['years', 'ปีงบประมาณ'], ['categories', 'ประเภท'], ['kinds', 'ชนิด'], ['depts', 'ส่วนงาน'], ['sources', 'แหล่งที่มา'], ['persons', 'ผู้รับผิดชอบ']].map(x => sel(...x)).join('')}</div>
+  <label class="f" style="margin-top:10px"><span>สภาพปัจจุบัน</span><select data-f="status"><option value="*">ทั้งหมด</option>${S.lookups.statuses.map(s => `<option ${s.name === f.status ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>${filterHtml(f)}
   <label class="check"><input type="checkbox" id="only" ${LJ.only ? 'checked' : ''}>แสดงเฉพาะรายการที่ติ๊กไว้แล้ว</label><div id="lrows"></div>`;
   $('#q').oninput = e => { LJ.q = e.target.value; LJ.shown = 100; rows(); };
-  $$('[data-f]').forEach(s => s.onchange = () => { f[s.dataset.f] = s.value; LJ.shown = 100; rows(); });
   $('#only').onchange = e => { LJ.only = e.target.checked; LJ.shown = 100; rows(); };
   const bar = () => {
     $('#lcount').textContent = LJ.ids.size; $('#jcount').textContent = labelJob().list.length;
@@ -549,6 +595,7 @@ function lPick() {
       const k = list.filter(a => LJ.ids.has(a.id)).length; all.checked = k === list.length; all.indeterminate = k > 0 && k < list.length;
     });
   };
+  bindFilter(f, () => { LJ.shown = 100; rows(); }, () => { LJ.shown = 100; lPick(); });
   rows();
 }
 function labelHtml(a, s, t, p) {
@@ -618,16 +665,45 @@ async function doPrint(css, html) {
 }
 
 // ---------- พิมพ์หน้ารายการ ----------
+const PCOLS = [['seq', 'ลำดับที่', 'n'], ...FIELDS.flatMap(([k, l]) => { const c = [k, l, k === 'price' || k === 'life' ? 'n' : ['acquired', 'no', 'year'].includes(k) ? 'w' : '']; return k === 'status' ? [['age', 'อายุการใช้งานปัจจุบัน', 'w'], c] : [c]; })];
+const PDEF = ['seq', 'acquired', 'no', 'name', 'category', 'price', 'source', 'dept', 'life', 'age', 'status', 'person'];
 function printList() {
-  const sel = S.sel.size > 0, list = sel ? S.assets.filter(a => S.sel.has(a.id)) : filtered(), f = S.filter;
-  if (!list.length) throw new Error('ไม่มีรายการให้พิมพ์');
-  const cond = sel ? 'เฉพาะรายการที่เลือก' : [f.status === '*' ? '' : f.status || 'ไม่ระบุสภาพ', f.year && 'ปีงบประมาณ ' + f.year, f.category, f.kind, f.dept, f.source, f.person, f.flag === 'miss' ? 'ข้อมูลยังไม่ครบ' : f.flag === 'old' ? 'เกินอายุการใช้งาน' : '', S.q && `ค้นหา "${S.q}"`].filter(Boolean).join(' · ');
-  const cols = [['ลำดับที่', a => a.seq, 'n'], ['วันที่ได้มา', a => thDate(a.acquired), 'w'], ['เลขที่ครุภัณฑ์', a => a.no, 'w'], ['รายการครุภัณฑ์', a => a.name], ['ประเภท / ชนิด', a => [a.category, a.kind].filter(Boolean).join(' / ')], ['ราคาต่อหน่วย', a => money(a.price), 'n'], ['แหล่งที่มา', a => a.source], ['ประจำอยู่ที่', a => a.dept], ['อายุใช้งาน (ปี)', a => a.life, 'n'], ['อายุปัจจุบัน', a => ageText(a.acquired), 'w'], ['สภาพ', a => a.status], ['ผู้รับผิดชอบ', a => a.person]];
-  const sum = list.reduce((s, a) => s + (Number(a.price) || 0), 0);
-  return doPrint(`@page{size:A4 landscape;margin:10mm 8mm 13mm;@bottom-right{content:"หน้า " counter(page) " / " counter(pages);font:9pt "Plex Thai",sans-serif}}
-  .rep{font-size:8.5pt;line-height:1.4;color:#000}.rep h1{font-size:13pt;text-align:center}.rep p{text-align:center;margin:0 0 2mm}.rep table{width:100%;border-collapse:collapse}.rep thead{display:table-header-group}.rep tr{break-inside:avoid}
-  .rep th,.rep td{border:.2mm solid #555;padding:1mm 1.4mm;color:#000;font-size:8.5pt;white-space:normal;vertical-align:top}.rep th{text-align:center;font-weight:600}.rep .n{text-align:right;white-space:nowrap}.rep .w{white-space:nowrap}`,
-  `<div class="rep"><h1>ทะเบียนครุภัณฑ์ ${esc(S.orgName)}</h1><p>${cond ? esc(cond) + ' · ' : ''}${list.length.toLocaleString()} รายการ · พิมพ์เมื่อ ${thTime(new Date().toISOString())}</p><table><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(a => `<tr>${cols.map(c => `<td class="${c[2] || ''}">${esc(c[1](a))}</td>`).join('')}</tr>`).join('')}<tr><td colspan="5" class="n"><b>รวมราคา</b></td><td class="n"><b>${money(sum)}</b></td><td colspan="6"></td></tr></tbody></table></div>`);
+  const all = filtered(), picked = S.assets.filter(a => S.sel.has(a.id));
+  if (!all.length && !picked.length) throw new Error('ไม่มีรายการให้พิมพ์');
+  let o = {}; try { o = JSON.parse(store.get('plist') || '{}') || {}; } catch { /* ใช้ค่าเริ่มต้น */ }
+  const cols = new Set(Array.isArray(o.cols) && o.cols.length ? o.cols : PDEF), sys = fmtOf(S.dateFmt), era = ['b', 'c'].includes(o.era) ? o.era : sys.p.includes('c') ? 'c' : 'b', st = ['short', 'full', 'num'].includes(o.st) ? o.st : sys.st;
+  const d = document.createElement('dialog'), pickOpt = (v, list) => list.map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('');
+  d.style.cssText = 'border:0;border-radius:12px;padding:22px;width:min(94vw,720px);max-height:92vh;overflow:auto;color:var(--ink)';
+  d.innerHTML = `<form id="pf2"><h2>พิมพ์รายการครุภัณฑ์</h2>
+  <label class="f"><span>รายการที่จะพิมพ์</span><select name="scope">${picked.length ? `<option value="sel">เฉพาะที่ติ๊กเลือก (${picked.length.toLocaleString()} รายการ)</option>` : ''}${all.length ? `<option value="all">ทั้งหมดตามตัวกรอง (${all.length.toLocaleString()} รายการ)</option>` : ''}</select></label>
+  <fieldset style="border:1px solid var(--line);border-radius:8px;margin:14px 0;padding:10px 14px"><legend><b>คอลัมน์ที่จะพิมพ์</b></legend><div class="row"><button type="button" class="btn" data-all="1">เลือกทุกคอลัมน์</button><button type="button" class="btn" data-all="0">ไม่เลือกเลย</button><span class="soft small" id="pcn"></span></div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));column-gap:12px">${PCOLS.map(([k, l]) => `<label class="check"><input type="checkbox" name="col" value="${k}" ${cols.has(k) ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+  <div class="filters" style="margin:0"><label class="f"><span>ปีที่พิมพ์</span><select name="era">${pickOpt(era, [['b', 'พ.ศ.'], ['c', 'ค.ศ.']])}</select></label>
+  <label class="f"><span>แบบของเดือน</span><select name="st">${pickOpt(st, [['short', 'ม.ค.'], ['full', 'มกราคม'], ['num', '01 (ตัวเลข)']])}</select></label>
+  <label class="f"><span>แนวกระดาษ A4</span><select name="dir">${pickOpt(o.dir || 'landscape', [['landscape', 'แนวนอน'], ['portrait', 'แนวตั้ง']])}</select></label></div>
+  <p class="soft small" id="pex"></p><div class="row" style="justify-content:flex-end"><button type="button" class="btn" id="pno">ยกเลิก</button><button class="btn pri">พิมพ์</button></div></form>`;
+  document.body.append(d); d.onclose = () => d.remove(); d.showModal();
+  const f = $('#pf2').elements, fmt = () => sys.p.replace(/[bc]/, f.era.value) + '|' + f.st.value, chosen = () => $$('[name=col]:checked', d).map(x => x.value);
+  const show = () => { const n = chosen().length; $('#pcn').textContent = `เลือก ${n} คอลัมน์`; $('#pex').textContent = `ตัวอย่าง: วันที่ได้มา ${thDate('2023-01-31', fmt())} · ปีงบประมาณ ${f.era.value === 'b' ? 2566 : 2023}` + (n > 8 && f.dir.value === 'portrait' ? ' · เลือกหลายคอลัมน์ แนะนำแนวนอน' : ''); $('.pri', d).disabled = !n; };
+  $$('[data-all]', d).forEach(b => b.onclick = () => { $$('[name=col]', d).forEach(x => { x.checked = b.dataset.all === '1'; }); show(); });
+  $('#pf2').onchange = show; show(); $('#pno').onclick = () => d.close();
+  $('#pf2').onsubmit = ev => {
+    ev.preventDefault(); const p = { cols: chosen(), era: f.era.value, st: f.st.value, dir: f.dir.value }, sel = f.scope.value === 'sel', ft = fmt();
+    store.set('plist', JSON.stringify(p)); d.close(); printTable(sel ? picked : all, p, ft, sel).catch(e => toast(e.message, true));
+  };
+}
+function printTable(list, p, fmt, sel) {
+  const ce = p.era === 'c', f = S.filter, cols = PCOLS.filter(c => p.cols.includes(c[0])), n = cols.length;
+  const val = (a, k) => k === 'acquired' ? thDate(a.acquired, fmt) : k === 'age' ? ageText(a.acquired) : k === 'price' ? money(a.price) : k === 'year' && ce && /^\d{4}$/.test(a.year) ? String(a.year - 543) : a[k];
+  const desc = describe(f, fmt).map(x => ce && x[0][0] === 'year' ? `ปีงบประมาณ: ${f.year - 543}` : x[1]);
+  const cond = sel ? ['เฉพาะรายการที่เลือก'] : [f.status === '*' ? '' : `สภาพ: ${f.status || 'ไม่ระบุ'}`, ...desc, S.q && `ค้นหา "${S.q}"`].filter(Boolean);
+  const now = new Date(), z = x => String(x).padStart(2, '0'), today = thDate(`${now.getFullYear()}-${z(now.getMonth() + 1)}-${z(now.getDate())}`, fmt) + ` ${z(now.getHours())}:${z(now.getMinutes())} น.`;
+  const size = p.dir === 'portrait' ? (n > 9 ? 6.5 : n > 6 ? 7.5 : 9) : n > 13 ? 7 : n > 10 ? 8 : n > 7 ? 9 : 10, ip = cols.findIndex(c => c[0] === 'price');
+  const total = ip < 0 ? '' : `<tr>${ip ? `<td colspan="${ip}" class="n"><b>รวมราคา</b></td>` : ''}<td class="n"><b>${money(list.reduce((s, a) => s + (Number(a.price) || 0), 0))}</b></td>${n - ip - 1 ? `<td colspan="${n - ip - 1}"></td>` : ''}</tr>`;
+  return doPrint(`@page{size:A4 ${p.dir};margin:10mm 8mm 13mm;@bottom-right{content:"หน้า " counter(page) " / " counter(pages);font:9pt "Plex Thai",sans-serif}}
+  .rep{line-height:1.4;color:#000}.rep h1{font-size:13pt;text-align:center}.rep p{text-align:center;margin:0 0 2mm;font-size:9pt}.rep table{width:100%;border-collapse:collapse}.rep thead{display:table-header-group}.rep tr{break-inside:avoid}
+  .rep th,.rep td{border:.2mm solid #555;padding:.9mm 1.2mm;color:#000;font-size:${size}pt;white-space:normal;vertical-align:top;overflow-wrap:anywhere}.rep tr:last-child td{border-bottom:.2mm solid #555}.rep th{text-align:center;font-weight:600;overflow-wrap:normal}.rep .n{text-align:right;white-space:nowrap}.rep .w{white-space:nowrap}`,
+  `<div class="rep"><h1>ทะเบียนครุภัณฑ์ ${esc(S.orgName)}</h1><p>${cond.length ? esc(cond.join(' · ')) + '<br>' : ''}${list.length.toLocaleString()} รายการ · พิมพ์เมื่อ ${today}</p><table><thead><tr>${cols.map(c => `<th>${c[1]}${c[0] === 'year' && ce ? ' (ค.ศ.)' : ''}</th>`).join('')}</tr></thead><tbody>${list.map(a => `<tr>${cols.map(c => `<td class="${c[2]}">${esc(val(a, c[0]))}</td>`).join('')}</tr>`).join('')}${total}</tbody></table></div>`);
 }
 
 // ---------- ตั้งค่า ----------
