@@ -106,38 +106,48 @@ async function copyText(t) {
 function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 const ICON = {
   list: 'M4 6h16M4 12h16M4 18h10', scan: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16',
-  plus: 'M12 5v14M5 12h14', print: 'M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c1-4 4-5 7-5s6 1 7 5',
+  plus: 'M12 5v14M5 12h14', print: 'M7 9V4h10v5M7 17H4v-7h16v7h-3M7 14h10v6H7z', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', down: 'M12 4v11M7 11l5 5 5-5M5 20h14', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20c1-4 4-5 7-5s6 1 7 5',
 };
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
+const APP_VERSION = '1.3';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-addEventListener('appinstalled', () => { installEvt = null; if ($('#inst')) $('#inst').innerHTML = ''; toast('ติดตั้งแอปแล้ว'); });
+addEventListener('appinstalled', () => { installEvt = null; $$('[data-install]').forEach(x => x.remove()); toast('ติดตั้งแอปแล้ว'); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ใช้เป็นเว็บปกติได้ */ });
 const installCard = () => '<div id="inst"></div>';
-function bindInstall() { drawInstall(); }
-function drawInstall() {
-  const b = $('#inst'); if (!b) return;
-  if (standalone()) { b.innerHTML = ''; return; }
-  b.innerHTML = '<button type="button" class="btn" id="ib" style="width:100%;border-color:var(--brand);color:var(--brand);font-weight:600">ติดตั้งแอป</button><div id="ih" role="status" style="margin-top:12px"></div>';
-  $('#ib').onclick = async () => {
-    const btn = $('#ib'), say = h => { if (!$('#ih')) return; $('#ih').innerHTML = `<div class="card">${h}</div>`; $('#ih').scrollIntoView({ block: 'center' }); }, ua = navigator.userAgent;
+function bindInstall() {
+  const b = $('#inst'); if (!b || standalone()) return;
+  b.innerHTML = `<a href="#/install" data-install class="btn" style="width:100%;border-color:var(--brand);color:var(--brand);font-weight:600">ติดตั้งแอป</a><p class="soft small" style="text-align:center">รุ่น ${APP_VERSION}</p>`;
+}
+function say(h) {
+  const d = document.createElement('dialog');
+  d.style.cssText = 'border:0;border-radius:12px;padding:22px;max-width:min(92vw,420px);color:var(--ink)';
+  d.innerHTML = `<h2>ติดตั้งแอป</h2><div>${h}</div><form method="dialog" style="margin-top:16px"><button class="btn pri" style="width:100%">เข้าใจแล้ว</button></form>`;
+  d.onclose = () => d.remove(); document.body.append(d); d.showModal();
+}
+let installing = false;
+async function doInstall() {
+  if (installing) return; installing = true;
+  try {
+    const ua = navigator.userAgent;
     if (/\bLine\//i.test(ua)) { // เบราว์เซอร์ใน LINE ติดตั้งแอปไม่ได้ ให้เปิดเบราว์เซอร์จริงของเครื่อง
       location.href = location.pathname + '?openExternalBrowser=1' + location.hash; return;
     }
     if (/FBAN|FBAV|Instagram/i.test(ua)) return say('เบราว์เซอร์ในแอปนี้ติดตั้งไม่ได้ ให้กดเมนู ⋯ แล้วเลือกเปิดใน Chrome หรือ Safari จากนั้นกด "ติดตั้งแอป" อีกครั้ง');
     if (isIOS()) return say('<b>iPhone / iPad ต้องเพิ่มเองอีก 2 ขั้น</b><ol style="margin:6px 0 0;padding-left:1.4rem"><li>กดปุ่มแชร์ <svg viewBox="0 0 24 24" width="20" height="20" style="vertical-align:-4px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> ของเบราว์เซอร์</li><li>เลือก "เพิ่มไปยังหน้าจอโฮม" แล้วกด "เพิ่ม"</li></ol>');
-    btn.disabled = true;
+    if (!installEvt) toast('กำลังเตรียมติดตั้ง…');
     for (let i = 0; i < 15 && !installEvt; i++) await new Promise(ok => setTimeout(ok, 200)); // เผื่อเบราว์เซอร์ยังเตรียมไม่เสร็จ
-    btn.disabled = false;
+    $('#toast').className = '';
     if (!installEvt) return say('เบราว์เซอร์ยังไม่เปิดหน้าต่างติดตั้งให้ อาจติดตั้งแอปไว้แล้ว ให้ดูไอคอน "ครุภัณฑ์" ในเครื่องก่อน ถ้ายังไม่มี ให้เปิดเมนู ⋮ ของ Chrome หรือ Edge แล้วเลือก "ติดตั้งแอป" หรือ "เพิ่มลงในหน้าจอหลัก"');
     const e = installEvt; installEvt = null;
     try { await e.prompt(); await e.userChoice; } catch { say('เปิดหน้าต่างติดตั้งไม่สำเร็จ กรุณารีเฟรชหน้าแล้วกดอีกครั้ง'); }
-  };
+  } finally { installing = false; }
 }
+document.addEventListener('click', e => { if (e.target.closest('[data-install]')) { e.preventDefault(); doInstall(); } });
 
 // ---------- โครงหน้าและเส้นทาง ----------
 let leave = null;
@@ -146,9 +156,9 @@ function page(html, on) {
   if (S.user) nav.push(['new', 'เพิ่ม', 'plus'], ['labels', 'พิมพ์ป้าย', 'print']);
   nav.push(isAdmin() ? ['settings', 'ตั้งค่า', 'gear'] : S.user ? ['account', 'บัญชี', 'user'] : ['login', 'เข้าสู่ระบบ', 'user']);
   const a = ([h, t, i], c) => `<a href="#/${h}" class="${c || ''} ${on === h ? 'on' : ''}">${svg(i)}${t}</a>`;
-  $('#app').innerHTML = `<div class="shell"><nav class="side" aria-label="เมนูหลัก">
+  $('#app').innerHTML = `<style>@media(max-width:820px){.inst-u{display:none}}</style><div class="shell"><nav class="side" aria-label="เมนูหลัก">
     <div class="org"><img src="icon-192.png" alt=""><b>ระบบครุภัณฑ์</b><span>${esc(S.orgName)}</span></div>
-    ${a(['scan', 'สแกน', 'scan'], 'scan')}${nav.map(x => a(x)).join('')}
+    ${a(['scan', 'สแกน', 'scan'], 'scan')}${nav.map(x => a(x)).join('')}${standalone() ? '' : `<a href="#/install" data-install class="${S.user ? 'inst-u' : ''}">${svg('down')}ติดตั้งแอป</a>`}
     <div class="who">${S.user ? `${esc(S.user.name)}<br><a href="#/account" style="display:inline;padding:0;text-decoration:underline">บัญชีของฉัน</a>` : 'ผู้เยี่ยมชม'}</div></nav><main>${html}</main></div>`;
 }
 const routes = { list: vList, a: vAsset, new: () => vForm(), edit: vForm, scan: vScan, labels: vLabels, settings: vSettings, login: vLogin, account: vAccount };
