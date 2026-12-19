@@ -111,12 +111,12 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-addEventListener('appinstalled', () => { installEvt = null; $$('[data-install]').forEach(x => x.remove()); toast('ติดตั้งแอปแล้ว'); });
+addEventListener('appinstalled', () => { installEvt = null; $$('[data-install]').forEach(x => x.remove()); if ($('#done')) $('#done').hidden = false; toast('ติดตั้งแอปแล้ว'); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ใช้เป็นเว็บปกติได้ */ });
 const installBar = () => standalone() || !S.user ? '' : `<a href="#/install" data-install class="ibar" style="display:none;align-items:center;justify-content:center;gap:8px;min-height:48px;margin-bottom:14px;border-radius:8px;background:var(--scan);color:#2b1f00;font-weight:600;text-decoration:none"><span style="width:22px;height:22px;display:inline-flex">${svg('down')}</span>ติดตั้งแอปบนเครื่องนี้</a>`;
 const installCard = () => '<div id="inst"></div>';
@@ -130,13 +130,24 @@ function say(h) {
   d.innerHTML = `<h2>ติดตั้งแอป</h2><div>${h}</div><form method="dialog" style="margin-top:16px"><button class="btn pri" style="width:100%">เข้าใจแล้ว</button></form>`;
   d.onclose = () => d.remove(); document.body.append(d); d.showModal();
 }
+/** หน้าติดตั้งโดยตรง (…/#/install) มีปุ่มเดียว เปิดได้ทันทีไม่ต้องรอฐานข้อมูล */
+function vInstallPage() {
+  S.ready = false;
+  const line = /\bLine\//i.test(navigator.userAgent);
+  $('#app').innerHTML = `<div class="center" style="margin-top:4vh;text-align:center"><img class="logo" src="logo.png" alt="ครุภัณฑ์ ธนารักษ์พื้นที่กาญจนบุรี">
+    ${isIOS() && !line ? `<div class="card" style="text-align:left"><h2>ติดตั้งบน iPhone / iPad</h2><ol class="steps" style="font-size:1.1rem"><li>กดปุ่มแชร์ <svg viewBox="0 0 24 24" width="26" height="26" style="vertical-align:-6px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> ของเบราว์เซอร์</li><li>เลื่อนลง เลือก <b>เพิ่มไปยังหน้าจอโฮม</b></li><li style="margin-bottom:0">กด <b>เพิ่ม</b> ที่มุมขวาบน</li></ol></div>`
+      : '<a href="#/install" data-install class="btn" style="width:100%;min-height:64px;font-size:1.25rem;font-weight:600;background:var(--scan);border-color:var(--scan);color:#2b1f00">ติดตั้งแอป</a>'}
+    <p id="done" hidden><b>ติดตั้งแล้ว</b> เปิดจากไอคอน "ครุภัณฑ์" บนเครื่องได้เลย</p>
+    <p style="margin-top:18px"><a href="#/list" id="skip">ใช้งานผ่านเว็บโดยไม่ติดตั้ง</a></p></div>`;
+  $('#skip').onclick = e => { e.preventDefault(); history.replaceState(null, '', location.pathname + '#/list'); S.ready = true; boot(); };
+}
 let installing = false;
 async function doInstall() {
   if (installing) return; installing = true;
   try {
     const ua = navigator.userAgent;
     if (/\bLine\//i.test(ua)) { // เบราว์เซอร์ใน LINE ติดตั้งแอปไม่ได้ ให้เปิดเบราว์เซอร์จริงของเครื่อง
-      location.href = location.pathname + '?openExternalBrowser=1' + location.hash; return;
+      location.href = location.pathname + '?openExternalBrowser=1#/install'; return;
     }
     if (/FBAN|FBAV|Instagram/i.test(ua)) return say('เบราว์เซอร์ในแอปนี้ติดตั้งไม่ได้ ให้กดเมนู ⋯ แล้วเลือกเปิดใน Chrome หรือ Safari จากนั้นกด "ติดตั้งแอป" อีกครั้ง');
     if (isIOS()) return say('<b>iPhone / iPad ต้องเพิ่มเองอีก 2 ขั้น</b><ol style="margin:6px 0 0;padding-left:1.4rem"><li>กดปุ่มแชร์ <svg viewBox="0 0 24 24" width="20" height="20" style="vertical-align:-4px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> ของเบราว์เซอร์</li><li>เลือก "เพิ่มไปยังหน้าจอโฮม" แล้วกด "เพิ่ม"</li></ol>');
@@ -175,6 +186,7 @@ async function go() {
   routes[name](arg);
 }
 async function boot() {
+  if (/^#\/install/.test(location.hash) && !standalone()) return vInstallPage();
   $('#app').innerHTML = '<div class="center soft">กำลังเชื่อมต่อฐานข้อมูล…</div>';
   try {
     const p = await api('ping');
