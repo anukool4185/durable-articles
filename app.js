@@ -111,7 +111,7 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7', SCRIPT_VERSION = '1.1';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -181,7 +181,7 @@ let leave = null;
 function page(html, on) {
   const nav = [['list', 'รายการ', 'list']];
   if (S.user) nav.push(['new', 'เพิ่ม', 'plus'], ['labels', 'พิมพ์ป้าย', 'print']);
-  nav.push(isAdmin() ? ['settings', 'ตั้งค่า', 'gear'] : S.user ? ['account', 'บัญชี', 'user'] : ['login', 'เข้าสู่ระบบ', 'user']);
+  nav.push(S.user ? ['settings', 'ตั้งค่า', 'gear'] : ['login', 'เข้าสู่ระบบ', 'user']);
   const a = ([h, t, i], c) => `<a href="#/${h}" class="${c || ''} ${on === h ? 'on' : ''}">${svg(i)}${t}</a>`;
   $('#app').innerHTML = `<style>@media(max-width:820px){.inst-u{display:none}.ibar{display:flex!important}}</style><div class="shell"><nav class="side" aria-label="เมนูหลัก">
     <div class="org"><img src="icon-192.png" alt=""><b>ระบบครุภัณฑ์</b><span>${esc(S.orgName)}</span></div>
@@ -195,7 +195,6 @@ async function go() {
   const [r = 'list', arg] = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/');
   const name = routes[r] ? r : 'list';
   if (!S.user && !GUEST.includes(name)) { store.set('next', location.hash); location.replace('#/login'); return; }
-  if (name === 'settings' && !isAdmin()) { location.replace('#/list'); return; }
   scrollTo(0, 0);
   routes[name](arg);
 }
@@ -314,7 +313,7 @@ function drawRows() {
   $('#tabs').innerHTML = tabs.map(t => `<button class="${t[0] === f.status ? 'on' : ''}" aria-pressed="${t[0] === f.status}" data-s="${esc(t[0])}">${esc(t[1])} <b>${t[2]}</b></button>`).join('');
   $$('#tabs button').forEach(b => b.onclick = () => { f.status = b.dataset.s; S.shown = 100; S.sel.clear(); drawRows(); });
   const list = filtered(), vis = list.slice(0, S.shown), u = !!S.user;
-  if (!list.length) { $('#rows').innerHTML = `<div class="card soft">${S.assets.length ? 'ไม่พบรายการตามเงื่อนไขนี้' : 'ยังไม่มีครุภัณฑ์ในระบบ' + (isAdmin() ? ' — <a href="#/settings/import">นำเข้าจาก Excel</a> หรือ <a href="#/new">เพิ่มทีละรายการ</a>' : '')}</div>`; return; }
+  if (!list.length) { $('#rows').innerHTML = `<div class="card soft">${S.assets.length ? 'ไม่พบรายการตามเงื่อนไขนี้' : 'ยังไม่มีครุภัณฑ์ในระบบ' + (isAdmin() ? ' — <a href="#/settings/import">นำเข้าจาก Excel</a> หรือ <a href="#/new">เพิ่มทีละรายการ</a>' : S.user ? ' — <a href="#/new">เพิ่มครุภัณฑ์</a>' : '')}</div>`; return; }
   const val = list.reduce((s, a) => s + (Number(a.price) || 0), 0);
   $('#rows').innerHTML = `<p class="soft small" style="margin:6px 0">${list.length.toLocaleString()} รายการ${u ? ` · มูลค่ารวม ${money(val)} บาท` : ''}</p>
   <div class="tbl list"><table><thead><tr>${u ? '<th><input type="checkbox" id="all" aria-label="เลือกทั้งหมดตามเงื่อนไข"></th>' : ''}<th>เลขที่ครุภัณฑ์</th><th>รายการ</th><th>สภาพ</th><th>ประจำอยู่ที่</th>${u ? '<th>ผู้รับผิดชอบ</th>' : ''}<th>อายุปัจจุบัน</th>${u ? '<th class="n">ราคา (บาท)</th>' : ''}</tr></thead><tbody>
@@ -361,7 +360,7 @@ function vAsset(id) {
   ${u ? `<form class="card row" id="qs"><label class="f" style="flex:1;min-width:200px"><span>เปลี่ยนสภาพปัจจุบัน</span><select name="s">${opts('statuses', a.status, 'เลือกสภาพ')}</select></label><button class="btn pri" style="align-self:end">บันทึกสภาพ</button></form>` : ''}
   <div class="card"><dl>${shown.map(([k, l]) => { const v = show[k] ?? a[k]; return `<div><dt>${l}</dt><dd class="${v === '' && u && k !== 'sourceNo' ? 'miss' : ''}">${v === '' || v == null ? (u && k !== 'sourceNo' ? 'ยังไม่ได้กรอก' : '–') : esc(v)}</dd></div>` + (k === 'life' ? `<div><dt>อายุการใช้งานปัจจุบัน</dt><dd>${ageText(a.acquired) || '–'}</dd></div>` : ''); }).join('')}</dl></div>
   ${u ? `<div class="card"><h2>ประวัติ</h2><ul class="log" id="hist"><li class="soft">กำลังโหลด…</li></ul></div>` : ''}
-  ${isAdmin() ? '<button class="btn bad" id="del">ลบครุภัณฑ์นี้</button>' : ''}`, 'list');
+  <button class="btn bad" id="del" ${u ? '' : 'hidden'}>ลบครุภัณฑ์นี้</button>`, 'list');
   if (!u) { $('#li').onclick = () => store.set('next', location.hash); return; }
   $('#lb').onclick = () => { S.sel = new Set([a.id]); };
   $('#qs').onsubmit = ev => { ev.preventDefault(); const s = ev.target.s.value; busy($('button', ev.target), async () => { if (!s) throw new Error('กรุณาเลือกสภาพ'); put(await api('saveAsset', { id: a.id, updatedAt: a.updatedAt, asset: { status: s } })); toast('เปลี่ยนสภาพเป็น "' + s + '" แล้ว'); vAsset(id); }); };
@@ -485,8 +484,8 @@ function vLabels() {
 
 // ---------- ตั้งค่า ----------
 function vSettings(tab) {
-  tab = tab || 'years';
-  const tabs = [...Object.entries(LOOK).map(([k, v]) => [k, v[0]]), ['users', 'ผู้ใช้งานระบบ'], ['import', 'นำเข้า Excel'], ['database', 'ฐานข้อมูล']];
+  if (!tab || (!isAdmin() && ['import', 'database'].includes(tab))) tab = 'years';
+  const tabs = [...Object.entries(LOOK).map(([k, v]) => [k, v[0]]), ['users', 'ผู้ใช้งานระบบ'], ...(isAdmin() ? [['import', 'นำเข้า Excel'], ['database', 'ฐานข้อมูล']] : [])];
   page(`<div class="head"><h1>ตั้งค่า</h1><a class="btn mob" href="#/account">บัญชีของฉัน</a></div><div class="tabs">${tabs.map(([k, t]) => `<a href="#/settings/${k}" class="${k === tab ? 'on' : ''}">${t}</a>`).join('')}</div><div id="st"></div>`, 'settings');
   const on = $('.tabs .on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
   if (LOOK[tab]) sLookup(tab); else if (tab === 'users') sUsers(); else if (tab === 'import') sImport(); else sDatabase();
@@ -515,23 +514,30 @@ async function sUsers(edit) {
   try { list = await api('listUsers'); } catch (e) { $('#st').innerHTML = `<p class="note bad">${esc(e.message)}</p>`; return; }
   if (!location.hash.includes('settings/users')) return;
   const e = list.find(x => x.username === edit);
-  $('#st').innerHTML = `<p class="soft">แอดมินทำได้ทุกอย่าง เจ้าหน้าที่เพิ่มและแก้ไขครุภัณฑ์ได้ แต่ลบหรือเข้าหน้าตั้งค่าไม่ได้</p><form class="card grid" id="uf"><h2 class="wide">${e ? 'แก้ไข ' + esc(e.username) : 'เพิ่มผู้ใช้งาน'}</h2>
+  $('#st').innerHTML = `<p class="soft">เจ้าหน้าที่จัดการได้เหมือนแอดมิน ยกเว้นนำเข้า Excel จัดการฐานข้อมูล และจัดการบัญชีแอดมิน</p><form class="card grid" id="uf"><h2 class="wide">${e ? 'แก้ไข ' + esc(e.username) : 'เพิ่มผู้ใช้งาน'}</h2>
   <label class="f"><span>ชื่อ-สกุล</span><input name="name" required value="${esc(e?.name)}"></label>
-  <label class="f"><span>ชื่อผู้ใช้</span><input name="username" required value="${esc(e?.username)}" ${e ? 'readonly' : ''} autocapitalize="none" autocomplete="off"></label>
+  <label class="f"><span>ชื่อผู้ใช้</span><input name="username" required value="${esc(e?.username)}" ${e ? 'readonly' : ''} autocapitalize="none" autocomplete="off" placeholder="เช่น somchai"><small>ภาษาอังกฤษตัวเล็กหรือตัวเลข 3 ตัวขึ้นไป ห้ามเว้นวรรค ใช้ภาษาไทยไม่ได้</small></label>
   <label class="f"><span>${e ? 'ตั้งรหัสผ่านใหม่' : 'รหัสผ่าน'}</span><input name="pass" type="password" minlength="8" ${e ? '' : 'required'} autocomplete="new-password"><small>${e ? 'เว้นว่างถ้าไม่เปลี่ยน' : 'อย่างน้อย 8 ตัว'}</small></label>
-  <label class="f"><span>สิทธิ์</span><select name="role"><option value="staff">เจ้าหน้าที่</option><option value="admin" ${e?.role === 'admin' ? 'selected' : ''}>แอดมิน</option></select></label>
+  <label class="f"><span>สิทธิ์</span><select name="role"><option value="staff">เจ้าหน้าที่</option>${isAdmin() ? `<option value="admin" ${e?.role === 'admin' ? 'selected' : ''}>แอดมิน</option>` : ''}</select></label>
   ${e ? `<label class="check wide"><input type="checkbox" name="active" ${e.active ? 'checked' : ''}>เข้าใช้งานได้</label>` : ''}
-  <div class="row wide"><button class="btn pri">บันทึก</button>${e ? '<button type="button" class="btn" id="cx">ยกเลิก</button>' : ''}</div></form>
-  <div class="tbl"><table><tbody>${list.map(u => `<tr><td>${esc(u.name)}<div class="soft small">${esc(u.username)}</div></td><td>${u.role === 'admin' ? 'แอดมิน' : 'เจ้าหน้าที่'}${u.active ? '' : '<div class="flag">ปิดการใช้งาน</div>'}</td><td class="n"><button class="btn" data-u="${esc(u.username)}">แก้ไข</button></td></tr>`).join('')}</tbody></table></div>`;
+  <p class="note bad wide" id="uerr" role="alert" hidden></p>
+  <div class="row wide"><button class="btn pri">${e ? 'บันทึก' : 'เพิ่มผู้ใช้งาน'}</button>${e ? '<button type="button" class="btn" id="cx">ยกเลิก</button>' : ''}</div></form>
+  <div class="tbl"><table><tbody>${list.map(u => `<tr><td>${esc(u.name)}<div class="soft small">${esc(u.username)}</div></td><td>${u.role === 'admin' ? 'แอดมิน' : 'เจ้าหน้าที่'}${u.active ? '' : '<div class="flag">ปิดการใช้งาน</div>'}</td><td class="n">${isAdmin() || u.role !== 'admin' ? `<button class="btn" data-u="${esc(u.username)}">แก้ไข</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
   if ($('#cx')) $('#cx').onclick = () => sUsers();
   $$('[data-u]').forEach(b => b.onclick = () => sUsers(b.dataset.u));
   $('#uf').onsubmit = ev => {
     ev.preventDefault(); const f = ev.target.elements;
+    const name = f.username.value.trim().toLowerCase(), stop = m => { $('#uerr').textContent = m; $('#uerr').hidden = false; };
+    $('#uerr').hidden = true;
+    if (!/^[a-z0-9._-]{3,30}$/.test(name)) return stop('บันทึกไม่ได้: ชื่อผู้ใช้ต้องเป็นภาษาอังกฤษหรือตัวเลข 3–30 ตัว ไม่มีเว้นวรรค ส่วนช่องชื่อ-สกุลใช้ภาษาไทยได้');
+    if (!e && list.some(x => x.username === name)) return stop(`บันทึกไม่ได้: มีชื่อผู้ใช้ "${name}" แล้ว ถ้าจะเปลี่ยนสิทธิ์ ให้กดแก้ไขที่รายชื่อด้านล่าง`);
     busy($('.pri', ev.target), async () => {
+     try {
       const self = e && e.username === S.user.username && f.pass.value, pass = f.pass.value ? await derive(f.username.value, f.pass.value) : '';
       await api('saveUser', { isNew: !e, name: f.name.value, username: f.username.value, role: f.role.value, active: e ? f.active.checked : true, pass });
       if (self) store.set('token', (await api('login', { username: e.username, pass })).token);
-      toast('บันทึกแล้ว'); sUsers();
+      toast(`${e ? 'บันทึก' : 'เพิ่ม'}${f.role.value === 'admin' ? 'แอดมิน' : 'เจ้าหน้าที่'} "${f.name.value}" แล้ว`); sUsers();
+     } catch (er) { stop('บันทึกไม่ได้: ' + er.message); }
     });
   };
 }
@@ -661,6 +667,8 @@ async function sDatabase() {
   <div class="card"><h2>ฐานข้อมูลที่ใช้อยู่ (เดิม)</h2><p><b>เส้นทาง Google Sheet</b> <a href="${esc(i.sheetUrl)}" target="_blank" rel="noopener">เปิดชีต</a><span class="url">${esc(i.sheetUrl)}</span></p><p><b>ลิงก์ Deploy</b><span class="url">${esc(apiUrl)}</span></p>
   ${apiUrl !== BASE ? '<p class="note warn">ลิงก์นี้ยังไม่ตรงกับไฟล์ config.js บน GitHub ระบบใช้งานได้ตามปกติ แต่ควรแก้ config.js ให้เป็นลิงก์ด้านบน</p>' : ''}
   ${i.migrations.length ? `<details><summary>ประวัติการย้ายฐาน ${i.migrations.length} ครั้ง</summary>${i.migrations.map(m => `<p class="small">${thTime(m.at)} โดย ${esc(m.by)}<span class="url">${esc(m.sheetUrl)}</span><span class="url">${esc(m.api)}</span></p>`).join('')}</details>` : ''}</div>
+  <div class="card"><h2>อัปเดตสคริปต์ของฐานที่ใช้อยู่</h2>${i.version === SCRIPT_VERSION ? `<p class="soft">สคริปต์เป็นรุ่นล่าสุดแล้ว (${esc(i.version)})</p>` : `<p class="note warn">สคริปต์ใน Apps Script เป็นรุ่น ${esc(i.version)} ต้องอัปเดตเป็นรุ่น ${SCRIPT_VERSION}</p>`}
+  <p class="soft small">คัดลอกแล้ววางทับโค้ดเดิมทั้งหมดใน Apps Script บันทึก จากนั้นไปที่ ทำให้ใช้งานได้ → จัดการการทำให้ใช้งานได้ → ไอคอนดินสอ → เวอร์ชันใหม่ ข้อมูลในชีตไม่เปลี่ยน</p><div class="row"><button class="btn" id="ucp">คัดลอก script.gs รุ่นล่าสุด</button><button class="btn" id="udl">ดาวน์โหลด</button></div></div>
   <div class="card"><h2>ย้ายไปฐานข้อมูลใหม่</h2><p class="soft">คัดลอกข้อมูลทั้งหมดไปชีตใหม่ รวมการตั้งค่า ผู้ใช้ และประวัติ ชีตเดิมจะยังอยู่ครบเป็นข้อมูลสำรอง</p><ol class="steps">
   <li><label class="f"><span>เส้นทาง Google Sheet ใหม่</span><input id="ns" placeholder="https://docs.google.com/spreadsheets/d/…"><small>สร้างชีตเปล่าใหม่ แล้ววางลิงก์ที่นี่</small></label></li>
   <li><b>คัดลอก script.gs สำหรับชีตใหม่</b><div class="row" style="margin:6px 0"><button class="btn" id="cp">คัดลอก script.gs</button><button class="btn" id="dl">ดาวน์โหลด</button></div><small class="soft">ในชีตใหม่ไปที่ ส่วนขยาย → Apps Script วางทับโค้ดเดิมทั้งหมด แล้วบันทึก จากนั้นกด ทำให้ใช้งานได้ → การทำให้ใช้งานได้รายการใหม่ → เว็บแอป ตั้งเรียกใช้ในฐานะ "ฉัน" และผู้มีสิทธิ์เข้าถึง "ทุกคน"</small></li>
@@ -670,6 +678,8 @@ async function sDatabase() {
   const txt = () => { const id = sheetIdOf($('#ns').value); if (!id) throw new Error('กรุณาวางลิงก์ Google Sheet ใหม่ในข้อ 1 ก่อน'); if (id === i.sheetId) throw new Error('นี่คือชีตเดิม กรุณาใช้ชีตใหม่'); return scriptText(id); };
   $('#cp').onclick = e => busy(e.target, async () => { await copyText(await txt()); toast('คัดลอกแล้ว นำไปวางใน Apps Script ของชีตใหม่'); });
   $('#dl').onclick = e => busy(e.target, async () => download('script.gs.txt', await txt()));
+  $('#ucp').onclick = e => busy(e.target, async () => { await copyText(await scriptText(i.sheetId)); toast('คัดลอกแล้ว นำไปวางทับใน Apps Script เดิม'); });
+  $('#udl').onclick = e => busy(e.target, async () => download('script.gs.txt', await scriptText(i.sheetId)));
   $('#mv').onclick = e => {
     const id = sheetIdOf($('#ns').value), url = $('#nd').value.trim(), key = store.get('key'), pg = $('#pg'); pg.innerHTML = '';
     const step = async (t, fn) => { const li = document.createElement('li'); li.textContent = t + ' …'; pg.append(li); try { const r = await fn(); li.textContent = t + ' ✓'; return r; } catch (er) { li.textContent = t + ' ไม่สำเร็จ: ' + er.message; li.className = 'note bad'; throw er; } };
