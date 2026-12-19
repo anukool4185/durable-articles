@@ -110,6 +110,24 @@ const ICON = {
 };
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
+// ---------- ติดตั้งเป็นแอป (PWA) ----------
+let installEvt = null;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; drawInstall(); });
+addEventListener('appinstalled', () => { installEvt = null; drawInstall(); toast('ติดตั้งแอปแล้ว'); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ใช้เป็นเว็บปกติได้ */ });
+const installCard = () => '<div id="inst"></div>';
+function bindInstall() { drawInstall(); }
+function drawInstall() {
+  const b = $('#inst'); if (!b) return;
+  if (standalone()) { b.innerHTML = ''; return; }
+  b.innerHTML = `<div class="card"><h2>ติดตั้งเป็นแอป</h2>${installEvt ? '<p class="soft">เปิดจากไอคอนบนหน้าจอได้ทันที</p><button class="btn pri" id="ib">ติดตั้งแอปบนเครื่องนี้</button>'
+    : isIOS() ? '<p class="soft" style="margin:0">เปิดหน้านี้ใน Safari กดปุ่มแชร์ แล้วเลือก "เพิ่มไปยังหน้าจอโฮม"</p>'
+      : '<p class="soft" style="margin:0">เปิดเมนูของ Chrome หรือ Edge แล้วเลือก "ติดตั้งแอป" หรือ "เพิ่มลงในหน้าจอหลัก"</p>'}</div>`;
+  if ($('#ib')) $('#ib').onclick = async () => { const e = installEvt; installEvt = null; await e.prompt(); await e.userChoice; drawInstall(); };
+}
+
 // ---------- โครงหน้าและเส้นทาง ----------
 let leave = null;
 function page(html, on) {
@@ -118,7 +136,7 @@ function page(html, on) {
   nav.push(isAdmin() ? ['settings', 'ตั้งค่า', 'gear'] : S.user ? ['account', 'บัญชี', 'user'] : ['login', 'เข้าสู่ระบบ', 'user']);
   const a = ([h, t, i], c) => `<a href="#/${h}" class="${c || ''} ${on === h ? 'on' : ''}">${svg(i)}${t}</a>`;
   $('#app').innerHTML = `<div class="shell"><nav class="side" aria-label="เมนูหลัก">
-    <div class="org"><b>ระบบครุภัณฑ์</b><span>${esc(S.orgName)}</span></div>
+    <div class="org"><img src="icon-192.png" alt=""><b>ระบบครุภัณฑ์</b><span>${esc(S.orgName)}</span></div>
     ${a(['scan', 'สแกน', 'scan'], 'scan')}${nav.map(x => a(x)).join('')}
     <div class="who">${S.user ? `${esc(S.user.name)}<br><a href="#/account" style="display:inline;padding:0;text-decoration:underline">บัญชีของฉัน</a>` : 'ผู้เยี่ยมชม'}</div></nav><main>${html}</main></div>`;
 }
@@ -154,7 +172,7 @@ const sheetIdOf = s => (/\/spreadsheets\/d\/([\w-]{20,})/.exec(s) || /^([\w-]{20
 const FIRST_SHEET = 'https://docs.google.com/spreadsheets/d/1lihxwk7y8MhUv8ZEk3Z0ygL08KnMuwlhPNKlMENjuY8/edit';
 function vInstall(ready, err) {
   S.ready = false;
-  $('#app').innerHTML = `<div class="center" style="max-width:640px"><h1>${ready ? 'สร้างแอดมินคนแรก' : 'ยังเชื่อมต่อฐานข้อมูลไม่ได้'}</h1><br>
+  $('#app').innerHTML = `<div class="center" style="max-width:640px;margin-top:3vh"><img class="logo" src="logo.png" alt=""><h1>${ready ? 'สร้างแอดมินคนแรก' : 'ยังเชื่อมต่อฐานข้อมูลไม่ได้'}</h1><br>
   ${ready ? `<form class="card grid" id="first">
     <label class="f wide"><span>ชื่อหน่วยงาน</span><input name="orgName" placeholder="แสดงบนป้ายครุภัณฑ์"></label>
     <label class="f"><span>ชื่อ-สกุล</span><input name="name" required></label>
@@ -162,7 +180,9 @@ function vInstall(ready, err) {
     <label class="f"><span>รหัสผ่าน</span><input name="pass" type="password" minlength="8" required autocomplete="new-password"><small>อย่างน้อย 8 ตัว</small></label>
     <label class="f"><span>รหัสผ่านอีกครั้ง</span><input name="pass2" type="password" required autocomplete="new-password"></label>
     <label class="f wide"><span>รหัสติดตั้ง</span><input name="key" required value="${esc(store.get('key'))}"><small>ค่า SETUP_KEY ใน script.gs ระบบใส่ให้แล้วถ้าใช้เครื่องเดิมที่คัดลอกสคริปต์</small></label>
-    <button class="btn pri wide">สร้างฐานข้อมูลและเข้าใช้งาน</button></form>`
+    <button class="btn pri wide">สร้างฐานข้อมูลและเข้าใช้งาน</button></form>
+    <details class="card"><summary><b>ไม่มีรหัสติดตั้ง หรือระบบแจ้งว่ารหัสไม่ตรง</b></summary><p>คัดลอกสคริปต์ชุดที่มีรหัสแล้วไปวางทับโค้ดเดิมใน Apps Script จากนั้น Deploy เป็น "เวอร์ชันใหม่" ของรายการเดิม แล้วรีเฟรชหน้านี้</p>
+    <label class="f"><span>ลิงก์ Google Sheet</span><input id="fsheet" value="${FIRST_SHEET}"></label><div class="row" style="margin-top:10px"><button type="button" class="btn" id="fcopy">คัดลอก script.gs</button><button type="button" class="btn" id="fdown">ดาวน์โหลด</button></div></details>`
     : `<p class="note bad">${esc(err)}</p><p><button class="btn pri" id="retry">ลองเชื่อมต่ออีกครั้ง</button></p>
     <details class="card"><summary><b>สำหรับแอดมิน: ติดตั้งครั้งแรก</b></summary><br><ol class="steps">
     <li>ลิงก์ Google Sheet ที่ใช้เก็บข้อมูล<input id="fsheet" value="${FIRST_SHEET}"></li>
@@ -170,13 +190,14 @@ function vInstall(ready, err) {
     <li>ใน Apps Script ไปที่ ทำให้ใช้งานได้ → จัดการการทำให้ใช้งานได้ → แก้ไข → เวอร์ชันใหม่ ตั้งค่าเรียกใช้ในฐานะ "ฉัน" และผู้มีสิทธิ์เข้าถึง "ทุกคน"</li>
     <li>ตรวจว่าลิงก์ Deploy ตรงกับที่อยู่ใน config.js<span class="url">${esc(BASE)}</span></li>
     <li>กลับมาหน้านี้แล้วกด "ลองเชื่อมต่ออีกครั้ง"</li></ol></details>`}`;
-  if (!ready) {
-    $('#retry').onclick = () => { S.ready = true; boot(); };
+  if (!ready && !navigator.onLine) { $('details').remove(); $('.note.bad').textContent = 'ไม่มีอินเทอร์เน็ต ระบบต้องต่ออินเทอร์เน็ตเพื่ออ่านและบันทึกข้อมูล'; }
+  if (!ready) $('#retry').onclick = () => { S.ready = true; boot(); };
+  if ($('#fcopy')) {
     const txt = () => { const id = sheetIdOf($('#fsheet').value); if (!id) throw new Error('ลิงก์ Google Sheet ไม่ถูกต้อง'); return scriptText(id); };
-    $('#fcopy').onclick = e => busy(e.target, async () => { await copyText(await txt()); toast('คัดลอกแล้ว นำไปวางใน Apps Script'); });
-    $('#fdown').onclick = e => busy(e.target, async () => download('script.gs.txt', await txt()));
-    return;
+    $('#fcopy').onclick = e => busy(e.target, async () => { await copyText(await txt()); if ($('[name=key]')) $('[name=key]').value = store.get('key'); toast('คัดลอกแล้ว นำไปวางใน Apps Script'); });
+    $('#fdown').onclick = e => busy(e.target, async () => { download('script.gs.txt', await txt()); if ($('[name=key]')) $('[name=key]').value = store.get('key'); });
   }
+  if (!ready) return;
   $('#first').onsubmit = ev => {
     ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target));
     busy($('button', ev.target), async () => {
@@ -189,9 +210,9 @@ function vInstall(ready, err) {
 
 // ---------- เข้าสู่ระบบ ----------
 function vLogin() {
-  page(`<div class="center" style="margin:4vh 0"><h1>เข้าสู่ระบบ</h1><p class="soft">ต้องเข้าสู่ระบบก่อนจึงแก้ไขข้อมูลครุภัณฑ์ได้</p>
+  page(`<div class="center" style="margin:2vh auto"><img class="logo" src="logo.png" alt="ครุภัณฑ์ ธนารักษ์พื้นที่กาญจนบุรี"><h1>เข้าสู่ระบบ</h1><p class="soft">ต้องเข้าสู่ระบบก่อนจึงแก้ไขข้อมูลครุภัณฑ์ได้</p>
   <form class="card grid" id="lf"><label class="f wide"><span>ชื่อผู้ใช้</span><input name="u" required autocapitalize="none" autocomplete="username"></label>
-  <label class="f wide"><span>รหัสผ่าน</span><input name="p" type="password" required autocomplete="current-password"></label><button class="btn pri wide">เข้าสู่ระบบ</button></form></div>`, 'login');
+  <label class="f wide"><span>รหัสผ่าน</span><input name="p" type="password" required autocomplete="current-password"></label><button class="btn pri wide">เข้าสู่ระบบ</button></form>${installCard()}</div>`, 'login'); bindInstall();
   $('#lf').onsubmit = ev => {
     ev.preventDefault(); const f = new FormData(ev.target);
     busy($('button', ev.target), async () => {
@@ -205,7 +226,7 @@ function vAccount() {
   page(`<div class="head"><h1>บัญชีของฉัน</h1><button class="btn" id="out">ออกจากระบบ</button></div>
   <div class="card"><b>${esc(S.user.name)}</b><br><span class="soft">${esc(S.user.username)} · ${isAdmin() ? 'แอดมิน' : 'เจ้าหน้าที่'}</span></div>
   <form class="card grid" id="pf"><h2 class="wide">เปลี่ยนรหัสผ่าน</h2><label class="f"><span>รหัสผ่านเดิม</span><input name="o" type="password" required autocomplete="current-password"></label>
-  <label class="f"><span>รหัสผ่านใหม่</span><input name="n" type="password" minlength="8" required autocomplete="new-password"><small>อย่างน้อย 8 ตัว</small></label><div class="wide"><button class="btn pri">เปลี่ยนรหัสผ่าน</button></div></form>`, 'account');
+  <label class="f"><span>รหัสผ่านใหม่</span><input name="n" type="password" minlength="8" required autocomplete="new-password"><small>อย่างน้อย 8 ตัว</small></label><div class="wide"><button class="btn pri">เปลี่ยนรหัสผ่าน</button></div></form>${installCard()}`, 'account'); bindInstall();
   $('#out').onclick = async () => { store.set('token', ''); S.user = null; S.sel.clear(); try { await load(); } catch (e) { toast(e.message, true); } location.hash = '#/list'; };
   $('#pf').onsubmit = ev => {
     ev.preventDefault(); const f = new FormData(ev.target), u = S.user.username;
