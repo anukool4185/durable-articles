@@ -31,7 +31,7 @@ main{padding:26px 30px 60px;max-width:1280px;width:100%}
 .btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 16px;min-height:44px;cursor:pointer;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center;gap:6px;justify-content:center}
 .btn:hover{border-color:var(--brand)}.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}.btn.pri:hover{background:var(--brand-d)}
 .btn.bad{color:var(--bad);border-color:#e3bdb5}.btn:disabled{opacity:.5;cursor:default}
-input:not([type=checkbox]):not([type=radio]),select{width:100%;border:1px solid #aeb8c9;border-radius:8px;background:#fff;padding:8px 12px;min-height:44px}
+input:not([type=checkbox]):not([type=radio]),select,textarea{width:100%;border:1px solid #aeb8c9;border-radius:8px;background:#fff;padding:8px 12px;min-height:44px}
 input[type=checkbox]{width:20px;height:20px;accent-color:var(--brand)}
 label.f{display:block}label.f>span{display:block;font-size:.9rem;font-weight:600;margin-bottom:4px}label.f small{color:var(--soft)}
 label.f small:empty{display:none}
@@ -52,7 +52,7 @@ table{width:100%;border-collapse:collapse}
 th{font-size:.85rem;text-align:left;color:var(--soft);font-weight:600;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:10px 12px;border-bottom:1px solid #e8ecf2;vertical-align:top}
 tr:last-child td{border-bottom:0}
-.list tbody tr{cursor:pointer}.list tbody tr:hover{background:#f6f8fb}
+.list td.c{width:44px}.list tbody tr{cursor:pointer}.list tbody tr:hover{background:#f6f8fb}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .no{white-space:nowrap}
 .st{display:inline-block;border-radius:6px;padding:1px 9px;font-size:.875rem;white-space:nowrap;background:var(--tint);color:var(--brand)}
