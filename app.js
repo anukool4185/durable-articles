@@ -114,18 +114,29 @@ const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; drawInstall(); });
-addEventListener('appinstalled', () => { installEvt = null; drawInstall(); toast('ติดตั้งแอปแล้ว'); });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { installEvt = null; if ($('#inst')) $('#inst').innerHTML = ''; toast('ติดตั้งแอปแล้ว'); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ใช้เป็นเว็บปกติได้ */ });
 const installCard = () => '<div id="inst"></div>';
 function bindInstall() { drawInstall(); }
 function drawInstall() {
   const b = $('#inst'); if (!b) return;
   if (standalone()) { b.innerHTML = ''; return; }
-  b.innerHTML = `<div class="card"><h2>ติดตั้งเป็นแอป</h2>${installEvt ? '<p class="soft">เปิดจากไอคอนบนหน้าจอได้ทันที</p><button class="btn pri" id="ib">ติดตั้งแอปบนเครื่องนี้</button>'
-    : isIOS() ? '<p class="soft" style="margin:0">เปิดหน้านี้ใน Safari กดปุ่มแชร์ แล้วเลือก "เพิ่มไปยังหน้าจอโฮม"</p>'
-      : '<p class="soft" style="margin:0">เปิดเมนูของ Chrome หรือ Edge แล้วเลือก "ติดตั้งแอป" หรือ "เพิ่มลงในหน้าจอหลัก"</p>'}</div>`;
-  if ($('#ib')) $('#ib').onclick = async () => { const e = installEvt; installEvt = null; await e.prompt(); await e.userChoice; drawInstall(); };
+  b.innerHTML = '<button type="button" class="btn" id="ib" style="width:100%;border-color:var(--brand);color:var(--brand);font-weight:600">ติดตั้งแอป</button><div id="ih" role="status" style="margin-top:12px"></div>';
+  $('#ib').onclick = async () => {
+    const btn = $('#ib'), say = h => { if (!$('#ih')) return; $('#ih').innerHTML = `<div class="card">${h}</div>`; $('#ih').scrollIntoView({ block: 'center' }); }, ua = navigator.userAgent;
+    if (/\bLine\//i.test(ua)) { // เบราว์เซอร์ใน LINE ติดตั้งแอปไม่ได้ ให้เปิดเบราว์เซอร์จริงของเครื่อง
+      location.href = location.pathname + '?openExternalBrowser=1' + location.hash; return;
+    }
+    if (/FBAN|FBAV|Instagram/i.test(ua)) return say('เบราว์เซอร์ในแอปนี้ติดตั้งไม่ได้ ให้กดเมนู ⋯ แล้วเลือกเปิดใน Chrome หรือ Safari จากนั้นกด "ติดตั้งแอป" อีกครั้ง');
+    if (isIOS()) return say('<b>iPhone / iPad ต้องเพิ่มเองอีก 2 ขั้น</b><ol style="margin:6px 0 0;padding-left:1.4rem"><li>กดปุ่มแชร์ <svg viewBox="0 0 24 24" width="20" height="20" style="vertical-align:-4px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg> ของเบราว์เซอร์</li><li>เลือก "เพิ่มไปยังหน้าจอโฮม" แล้วกด "เพิ่ม"</li></ol>');
+    btn.disabled = true;
+    for (let i = 0; i < 15 && !installEvt; i++) await new Promise(ok => setTimeout(ok, 200)); // เผื่อเบราว์เซอร์ยังเตรียมไม่เสร็จ
+    btn.disabled = false;
+    if (!installEvt) return say('เบราว์เซอร์ยังไม่เปิดหน้าต่างติดตั้งให้ อาจติดตั้งแอปไว้แล้ว ให้ดูไอคอน "ครุภัณฑ์" ในเครื่องก่อน ถ้ายังไม่มี ให้เปิดเมนู ⋮ ของ Chrome หรือ Edge แล้วเลือก "ติดตั้งแอป" หรือ "เพิ่มลงในหน้าจอหลัก"');
+    const e = installEvt; installEvt = null;
+    try { await e.prompt(); await e.userChoice; } catch { say('เปิดหน้าต่างติดตั้งไม่สำเร็จ กรุณารีเฟรชหน้าแล้วกดอีกครั้ง'); }
+  };
 }
 
 // ---------- โครงหน้าและเส้นทาง ----------
