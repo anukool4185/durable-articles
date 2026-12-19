@@ -22,7 +22,7 @@ const REQUIRED = FIELDS.map(f => f[0]).filter(f => f !== 'sourceNo');
 const EXEC_RE = /^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/;
 const execOk = u => EXEC_RE.test(u) || (window.KRUPAN_TEST && /^http:\/\/localhost/.test(u));
 
-const S = { user: null, orgName: '', lookups: {}, assets: [], filter: { status: '*' }, q: '', sel: new Set(), shown: 100 };
+const S = { user: null, orgName: '', dateFmt: undefined, lookups: {}, assets: [], filter: { status: '*' }, q: '', sel: new Set(), shown: 100 };
 
 // ---------- เชื่อมต่อฐานข้อมูล ----------
 const BASE = String(window.KRUPAN_API_URL || '').trim();
@@ -75,7 +75,14 @@ async function busy(btn, fn) {
 }
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 const MONTHS_FULL = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
-function thDate(iso) { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(iso || ''); return m ? `${+m[3]} ${MONTHS[m[2] - 1]} ${+m[1] + 543}` : ''; }
+/** รูปแบบวันที่ของระบบ เช่น dmb|short = วัน เดือน(ย่อ) ปี พ.ศ. (ในชีตเก็บเป็น ค.ศ. ปปปป-ดด-วว เสมอ) */
+const okParts = p => /^[dmbc]{3}$/.test(p) && p.includes('d') && p.includes('m') && p.includes('b') !== p.includes('c');
+function fmtOf(f) { const [p, st] = String(f || '').split('|'); return okParts(p) ? { p, st: ['short', 'full', 'num'].includes(st) ? st : 'short' } : { p: 'dmb', st: 'short' }; }
+function thDate(iso, f = S.dateFmt) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(iso || ''); if (!m) return '';
+  const { p, st } = fmtOf(f), v = { d: st === 'num' ? m[3] : +m[3], m: st === 'num' ? m[2] : (st === 'full' ? MONTHS_FULL : MONTHS)[m[2] - 1], b: +m[1] + 543, c: m[1] };
+  return [...p].map(k => v[k]).join(st === 'num' ? '/' : ' ');
+}
 function thTime(iso) { const d = new Date(iso); return isNaN(d) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear() + 543} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} น.`; }
 function months(iso) {
   const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(iso || ''); if (!m) return null;
@@ -111,7 +118,7 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.8', SCRIPT_VERSION = '1.1';
+const APP_VERSION = '1.9', SCRIPT_VERSION = '1.2';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -625,11 +632,11 @@ function printList() {
 
 // ---------- ตั้งค่า ----------
 function vSettings(tab) {
-  if (!tab || (!isAdmin() && ['import', 'database'].includes(tab))) tab = 'years';
-  const tabs = [...Object.entries(LOOK).map(([k, v]) => [k, v[0]]), ['users', 'ผู้ใช้งานระบบ'], ...(isAdmin() ? [['import', 'นำเข้า Excel'], ['database', 'ฐานข้อมูล']] : [])];
+  if (!tab || (!isAdmin() && ['import', 'data', 'database'].includes(tab))) tab = 'years';
+  const tabs = [...Object.entries(LOOK).map(([k, v]) => [k, v[0]]), ['users', 'ผู้ใช้งานระบบ'], ...(isAdmin() ? [['import', 'นำเข้า Excel'], ['data', 'จัดการข้อมูล'], ['database', 'ฐานข้อมูล']] : [])];
   page(`<div class="head"><h1>ตั้งค่า</h1><a class="btn mob" href="#/account">บัญชีของฉัน</a></div><div class="tabs">${tabs.map(([k, t]) => `<a href="#/settings/${k}" class="${k === tab ? 'on' : ''}">${t}</a>`).join('')}</div><div id="st"></div>`, 'settings');
   const on = $('.tabs .on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
-  if (LOOK[tab]) sLookup(tab); else if (tab === 'users') sUsers(); else if (tab === 'import') sImport(); else sDatabase();
+  if (LOOK[tab]) sLookup(tab); else if (tab === 'users') sUsers(); else if (tab === 'import') sImport(); else if (tab === 'data') sData(); else sDatabase();
 }
 const HELP = {
   years: 'ปีงบประมาณของการนำเข้าครุภัณฑ์ ใส่เป็น พ.ศ. 4 หลัก', categories: 'กลุ่มใหญ่ เช่น ครุภัณฑ์คอมพิวเตอร์ ครุภัณฑ์สำนักงาน', kinds: 'ชนิดย่อยที่อยู่ในประเภท เช่น โน้ตบุ๊ก อยู่ในครุภัณฑ์คอมพิวเตอร์',
@@ -703,31 +710,82 @@ function autoMatch(heads) {
   });
   return out;
 }
-function parseDate(v) {
-  if (v === '' || v == null) return '';
-  if (typeof v === 'number') {
-    if (v > 20000 && v < 300000) { const d = XLSX.SSF.parse_date_code(v); return isoDate(d.y, d.m, d.d) || null; }
-    return null;
+// ---------- อ่านวันที่จาก Excel ----------
+const MONTHS_EN = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const PART = { d: 'วันที่', m: 'เดือน', b: 'ปี พ.ศ.', c: 'ปี ค.ศ.' };
+function monthNo(t) {
+  const n = t.replace(/\./g, '').toLowerCase(); let i = MONTHS_FULL.indexOf(n);
+  if (i < 0) i = MONTHS.findIndex(x => x.replace(/\./g, '') === n);
+  if (i < 0) i = MONTHS_EN.findIndex(x => n.length >= 3 && n.startsWith(x));
+  return i + 1;
+}
+/** แยกวันที่เป็นสามส่วน: {ser} = วันที่จริงของ Excel, {t:[..]} = ข้อความสามส่วน, null = ไม่ใช่วันที่ */
+function splitDate(v) {
+  if (typeof v === 'number' && v > 20000 && v < 300000) { const d = XLSX.SSF.parse_date_code(v); return { ser: [d.y, d.m, d.d] }; }
+  const s = arab(v).replace(/วันที่|เดือน|พ\.?\s?ศ\.?|ค\.?\s?ศ\.?/g, ' ').replace(/[T\s]+\d{1,2}:\d{2}.*$/, '').trim();
+  let m = /^(\d{4})(\d{4})$/.exec(s);
+  if (m) return { sep: '8', t: /^(19|20|2[4-6])/.test(m[1]) && +m[2].slice(0, 2) <= 31 && !(/^(19|20|25)/.test(m[2])) ? [m[1], m[2].slice(0, 2), m[2].slice(2)] : [m[1].slice(0, 2), m[1].slice(2), m[2]] };
+  const t = s.match(/\d+|[ก-์a-z][ก-์a-z.]*/gi) || [];
+  return t.length === 3 && t.every(x => /^\d{1,2}$|^\d{4}$/.test(x) || monthNo(x)) ? { t, sep: (/^\d+\s*([^\d\s])/.exec(s) || [0, ' '])[1] } : null;
+}
+const kindOf = x => /^\d{4}$/.test(x) ? (+x > 2400 ? 'b' : 'c') : /^\d/.test(x) ? 'n' : 'N';
+// แบบที่เขียนต่างกัน (ตำแหน่งปี ชื่อเดือน ตัวคั่น) แยกเป็นคนละกลุ่ม
+const sigOf = x => { const k = x.t.map(kindOf).join(''); return k + (k.includes('N') ? '' : x.sep); };
+/** เดาความหมายของแต่ละส่วนจากค่าทั้งกลุ่ม */
+function guessParts(sig, list) {
+  const p = [...sig.slice(0, 3)].map(k => k === 'N' ? 'm' : k === 'n' ? '' : k), max = [0, 1, 2].map(i => Math.max(...list.map(t => +t[i] || 0)));
+  const hasY = () => p.some(x => x === 'b' || x === 'c');
+  if (!hasY()) { let y = [0, 1, 2].find(i => !p[i] && max[i] > 31); if (y === undefined) y = p[2] ? 0 : 2; p[y] = max[y] >= 43 || max[y] > 31 ? 'b' : 'c'; if (max[y] <= 31) p[y] = 'b'; }
+  const rest = [0, 1, 2].filter(i => !p[i]); let sure = true;
+  if (rest.length === 1) p[rest[0]] = p.includes('m') ? 'd' : 'm';
+  else if (rest.length === 2) {
+    const [x, y] = rest, dFirst = max[x] > 12 ? true : max[y] > 12 ? false : null; sure = dFirst !== null;
+    const df = sure ? dFirst : p.indexOf(p.find(k => k === 'b' || k === 'c')) !== 0;
+    p[x] = df ? 'd' : 'm'; p[y] = df ? 'm' : 'd';
   }
-  const s = arab(v).trim(); let m;
-  const yr = y => y < 100 ? y + 2500 : +y;
-  if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s))) return isoDate(+m[1], +m[2], +m[3]) || null;
-  if ((m = /^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4}|\d{2})$/.exec(s))) return isoDate(yr(+m[3]), +m[2], +m[1]) || null;
-  if ((m = /^(\d{1,2})\s*([ก-๙.]+)\s*(?:พ\.?ศ\.?)?\s*(\d{4}|\d{2})$/.exec(s))) {
-    const t = m[2].replace(/พ\.?ศ\.?$/, '').replace(/\./g, ''); let i = MONTHS_FULL.indexOf(t); if (i < 0) i = MONTHS.findIndex(x => x.replace(/\./g, '') === t);
-    if (i >= 0) return isoDate(yr(+m[3]), i + 1, +m[1]) || null;
-  }
-  return null;
+  if (!/b|c/.test(sig)) sure = false;
+  return { p: p.join(''), sure };
+}
+function makeDate(y, m, d) {
+  y = +y; m = +m; d = +d; const t = new Date(Date.UTC(y, m - 1, d));
+  return y >= 1900 && y <= new Date().getFullYear() + 1 && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null;
+}
+function readParts(t, p) {
+  if (!okParts(p)) return null;
+  const at = k => t[p.indexOf(k)], be = p.includes('b'), ys = at(be ? 'b' : 'c'), ms = at('m'); let y = +ys;
+  if (!/^\d+$/.test(ys) || !/^\d+$/.test(at('d'))) return null;
+  if (ys.length < 3) y += be ? 2500 : (y > new Date().getFullYear() - 1999 ? 1900 : 2000);
+  return makeDate(be ? y - 543 : y, /^\d/.test(ms) ? ms : monthNo(ms), at('d'));
+}
+function readSerial([y, m, d], mode) {
+  if (y > 2400) y -= 543; // พิมพ์ปี พ.ศ. ไว้ในช่องวันที่ของ Excel
+  else if (mode === 'be2') y = (y % 100) + 2500 - 543; // พิมพ์ปี พ.ศ. 2 หลัก แล้ว Excel เข้าใจเป็น ค.ศ.
+  return mode === 'swap' ? makeDate(y, d, m) : makeDate(y, m, d);
+}
+const fullDate = iso => iso ? `${thDate(iso, 'dmb|full').replace(/(\d+)$/, 'พ.ศ. $1')} (ค.ศ. ${iso.slice(0, 4)})` : '';
+/** ตัวเลือกรูปแบบวันที่ที่ระบบใช้แสดงและส่งออก */
+function outFmtHtml(f) {
+  const { p, st } = fmtOf(f), sel = i => `<label class="f"><span>ส่วนที่ ${i + 1}</span><select data-out="${i}">${Object.entries(PART).map(([k, t]) => `<option value="${k}" ${p[i] === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  return `<div class="filters">${[0, 1, 2].map(sel).join('')}<label class="f"><span>แบบของเดือน</span><select data-out="st">${[['short', 'ม.ค.'], ['full', 'มกราคม'], ['num', '01 (ตัวเลข)']].map(([k, t]) => `<option value="${k}" ${st === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div><p id="outex" style="margin:10px 0 0"></p>`;
+}
+function bindOutFmt(cb) {
+  const val = () => [0, 1, 2].map(i => $(`[data-out="${i}"]`).value).join('') + '|' + $('[data-out=st]').value;
+  const run = () => { const v = val(), ok = okParts(v.split('|')[0]); $('#outex').innerHTML = ok ? `ตัวอย่าง: 31 มกราคม 2566 จะแสดงเป็น <b>${esc(thDate('2023-01-31', v))}</b>` : '<span class="flag">ต้องมีวันที่ เดือน และปี อย่างละหนึ่งส่วน</span>'; cb(ok ? v : ''); };
+  $$('[data-out]').forEach(s => s.onchange = run); run();
 }
 function parseNum(v) { if (v === '' || v == null) return ''; const s = arab(v).replace(/,/g, '').replace(/\s*(บาท|ปี|฿|\.-|-)\s*$/, '').trim(); return s !== '' && isFinite(s) && +s >= 0 ? +s : null; }
 function sImport() {
-  let wb, rows, headRow = 0, heads = [], map = {};
-  $('#st').innerHTML = `<div class="card"><h2>1. เลือกไฟล์ Excel</h2><input type="file" id="file" accept=".xlsx,.xls,.csv"><p class="soft small" style="margin-bottom:0">ไม่จำเป็นต้องมีครบทุกคอลัมน์ ต้องมีอย่างน้อยเลขที่ครุภัณฑ์ ส่วนที่ขาดเติมภายหลังได้</p></div><div id="im"></div>`;
+  let wb, rows, headRow = 0, heads = [], map = {}, dfmt = {}, serMode = 'asis', outFmt = fmtOf(S.dateFmt).p + '|' + fmtOf(S.dateFmt).st;
+  $('#st').innerHTML = `<div class="card"><h2>1. เลือกไฟล์ Excel</h2><input type="file" id="file" accept=".xlsx,.xls,.csv"><p class="soft small" style="margin-bottom:0">ไม่จำเป็นต้องมีครบทุกคอลัมน์ ต้องมีอย่างน้อยเลขที่ครุภัณฑ์ ส่วนที่ขาดเติมภายหลังได้</p></div>${S.assets.length ? `<p class="note">ในระบบมีอยู่แล้ว ${S.assets.length.toLocaleString()} รายการ ถ้าต้องการลบของเดิมแล้วเริ่มใหม่ ไปที่ <a href="#/settings/data">จัดการข้อมูล</a></p>` : ''}<div id="im"></div>`;
   $('#file').onchange = async ev => {
     const file = ev.target.files[0]; if (!file) return; $('#im').innerHTML = '<p class="soft">กำลังอ่านไฟล์…</p>';
     try {
       await loadLib('lib/xlsx.full.min.js');
-      wb = XLSX.read(await file.arrayBuffer(), { cellDates: false });
+      const buf = await file.arrayBuffer(); dfmt = {}; serMode = 'asis';
+      if (/\.csv$/i.test(file.name)) { // อ่านเป็นข้อความ ไม่ให้ตัวอ่านสลับวันกับเดือนเอง
+        let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { t = new TextDecoder('windows-874').decode(buf); }
+        wb = XLSX.read(t.replace(/^\uFEFF/, ''), { type: 'string', raw: true });
+      } else wb = XLSX.read(buf, { cellDates: false });
       pick(wb.SheetNames[0]);
     } catch (e) { $('#im').innerHTML = `<p class="note bad">อ่านไฟล์นี้ไม่ได้ ${esc(e.message)}</p>`; }
   };
@@ -739,7 +797,7 @@ function sImport() {
     } else headRow = hr;
     const width = rows.reduce((m, r) => Math.max(m, r.length), 0);
     heads = Array.from({ length: width }, (_, i) => String((rows[headRow] || [])[i] ?? '').trim() || `คอลัมน์ ${XLSX.utils.encode_col(i)}`);
-    map = autoMatch(heads); draw(name);
+    map = autoMatch(heads); dfmt = {}; draw(name);
   };
   const body = () => rows.slice(headRow + 1).map((r, i) => ({ r, line: headRow + i + 2 })).filter(x => x.r.some(v => String(v).trim() !== ''));
   const draw = name => {
@@ -748,14 +806,37 @@ function sImport() {
     <label class="f"><span>หัวตารางอยู่แถวที่</span><input type="number" id="hr" min="1" value="${headRow + 1}"><small>พบข้อมูล ${b.length.toLocaleString()} แถว</small></label></div>
     <div class="card"><h2>2. จับคู่คอลัมน์</h2><p class="soft small">ระบบจับคู่ให้ก่อนแล้ว ตรวจและแก้ได้</p><div class="tbl"><table><thead><tr><th>คอลัมน์ในระบบ</th><th>คอลัมน์ใน Excel</th><th>ตัวอย่างข้อมูล</th></tr></thead><tbody>
     ${FIELDS.map(([k, l]) => `<tr><td><b>${l}</b>${k === 'no' ? ' <span class="flag">จำเป็น</span>' : ''}</td><td><select data-m="${k}" aria-label="${l}"><option value="">ไม่มีในไฟล์ (เติมภายหลัง)</option>${heads.map((h, i) => `<option value="${i}" ${map[k] === i ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></td><td class="small" id="sm-${k}"></td></tr>`).join('')}</tbody></table></div></div>
-    <div class="card"><h2>3. ตัวเลือก</h2><div class="grid"><label class="f"><span>ถ้าเลขครุภัณฑ์มีในระบบแล้ว</span><select id="dup"><option value="skip">ข้าม ไม่แตะข้อมูลเดิม</option><option value="fill">เติมเฉพาะช่องที่ยังว่าง</option><option value="overwrite">ใช้ข้อมูลจาก Excel ทับ</option></select></label>
+    <div id="dcard"></div><div class="card"><h2>4. ตัวเลือก</h2><div class="grid"><label class="f"><span>ถ้าเลขครุภัณฑ์มีในระบบแล้ว</span><select id="dup"><option value="skip">ข้าม ไม่แตะข้อมูลเดิม</option><option value="fill">เติมเฉพาะช่องที่ยังว่าง</option><option value="overwrite">ใช้ข้อมูลจาก Excel ทับ</option></select></label>
     <label class="f"><span>รายการที่ไม่มีสภาพ ให้ตั้งเป็น</span><select id="dst">${opts('statuses', '', 'เว้นว่างไว้')}</select></label></div>
     <label class="check"><input type="checkbox" id="fy" checked>หาปีงบประมาณจากวันที่ได้มา ถ้าในไฟล์ไม่มี</label></div>
     <div id="chk"></div>`;
     $('#ws').onchange = e => pick(e.target.value); $('#hr').onchange = e => pick(name, Math.max(0, (+e.target.value || 1) - 1));
-    const samples = () => FIELDS.forEach(([k]) => { const v = map[k] === undefined ? '' : sample(map[k]), d = k === 'acquired' && v !== '' ? parseDate(v) : 0; $('#sm-' + k).innerHTML = d === null ? `${esc(v)} <span class="flag">อ่านเป็นวันที่ไม่ได้</span>` : esc(d ? thDate(d) : v); });
-    $$('[data-m]').forEach(s => s.onchange = () => { s.value === '' ? delete map[s.dataset.m] : map[s.dataset.m] = +s.value; samples(); check(); });
-    ['dup', 'dst', 'fy'].forEach(i => $('#' + i).onchange = check); samples(); check();
+    const samples = () => FIELDS.forEach(([k]) => { $('#sm-' + k).textContent = map[k] === undefined ? '' : k === 'acquired' ? 'ดูขั้นที่ 3' : sample(map[k]); });
+    $$('[data-m]').forEach(s => s.onchange = () => { s.value === '' ? delete map[s.dataset.m] : map[s.dataset.m] = +s.value; samples(); if (s.dataset.m === 'acquired') { dfmt = {}; dateCard(); } check(); });
+    ['dup', 'dst', 'fy'].forEach(i => $('#' + i).onchange = check); samples(); dateCard(); check();
+  };
+  const readDate = v => { const x = splitDate(v); return !x ? null : x.ser ? readSerial(x.ser, serMode) : readParts(x.t, dfmt[sigOf(x)].p); };
+  const dateCard = () => {
+    const box = $('#dcard'); if (map.acquired === undefined) { box.innerHTML = ''; return; }
+    const G = {}, ser = [], odd = [];
+    body().forEach(({ r }) => { const v = r[map.acquired]; if (v == null || String(v).trim() === '') return; const x = splitDate(v); if (!x) odd.push(v); else if (x.ser) ser.push(v); else (G[sigOf(x)] ||= []).push({ v, t: x.t }); });
+    const keys = Object.keys(G).sort((a, b) => G[b].length - G[a].length);
+    keys.forEach(k => { dfmt[k] ||= guessParts(k, G[k].map(x => x.t)); });
+    box.innerHTML = `<div class="card"><h2>3. รูปแบบวันที่</h2><h3 style="font-size:1rem;margin:0 0 4px">3.1 อ่านขาเข้า: แต่ละส่วนในไฟล์คืออะไร</h3><p class="soft small">ระบบแยกวันที่ที่เขียนต่างกันเป็นกลุ่ม และเดาให้ก่อน ตรวจช่อง "อ่านได้เป็น" แล้วแก้ได้ทีละกลุ่ม</p>
+    ${keys.map((k, n) => `<div class="dg" data-g="${k}" style="border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px"><b>กลุ่มที่ ${n + 1}</b> · ${G[k].length.toLocaleString()} แถว · เช่น <span class="mono">${esc(G[k][0].v)}</span><div class="filters">${[0, 1, 2].map(i => `<label class="f"><span>ส่วนที่ ${i + 1} (<span class="mono">${esc(G[k][0].t[i])}</span>)</span><select data-p="${i}">${Object.entries(PART).map(([c, t]) => `<option value="${c}" ${dfmt[k].p[i] === c ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}</div><div class="ex" style="margin-top:10px"></div></div>`).join('')}
+    ${ser.length ? `<div class="dg" data-g="ser" style="border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px"><b>ช่องที่ Excel เก็บเป็นวันที่จริง</b> · ${ser.length.toLocaleString()} แถว<label class="f" style="margin-top:10px"><span>วิธีอ่าน</span><select id="serm"><option value="asis">ใช้ตามที่ Excel เก็บไว้ (ปี พ.ศ. 4 หลัก แปลงเป็น ค.ศ. ให้เอง)</option><option value="swap">สลับวันที่กับเดือน</option><option value="be2">ปีพิมพ์เป็น พ.ศ. 2 หลัก (Excel เก็บเป็น 1966 แต่หมายถึง 2566)</option></select></label><div class="ex" style="margin-top:10px"></div></div>` : ''}
+    ${odd.length ? `<p class="note warn">ไม่ใช่วันที่ที่มีครบสามส่วน ${odd.length} แถว เช่น ${esc([...new Set(odd)].slice(0, 5).join(', '))} จะเว้นวันที่ว่างไว้</p>` : ''}
+    <h3 style="font-size:1rem;margin:18px 0 4px">3.2 นำเข้าจริง: ให้ระบบแสดงและส่งออกเป็นแบบใด</h3><p class="soft small">มีผลกับวันที่ทั้งระบบ แปลง พ.ศ. ↔ ค.ศ. ให้เอง เปลี่ยนภายหลังได้ที่ "จัดการข้อมูล"</p><div id="outbox">${outFmtHtml(outFmt)}</div></div>`;
+    const ex = k => {
+      const g = $(`.dg[data-g="${k}"]`), vs = k === 'ser' ? ser : G[k].map(x => x.v), res = vs.map(v => [v, readDate(v)]), bad = res.filter(x => !x[1]);
+      const pick = []; const seen = new Set(), clear = x => +x[1].slice(5, 7) !== +x[1].slice(8); const good = res.filter(x => x[1]); [...good.filter(clear), ...good].forEach(x => { if (pick.length < 3 && !seen.has(x[1])) { seen.add(x[1]); pick.push(x); } });
+      const raw = v => { if (k !== 'ser') return esc(v); const d = splitDate(v).ser; return `วัน ${d[2]} เดือน ${d[1]} ปี ${d[0]}`; };
+      $('.ex', g).innerHTML = k !== 'ser' && !okParts(dfmt[k].p) ? '<span class="flag">ต้องเลือกวันที่ เดือน และปี อย่างละหนึ่งส่วน</span>' : `${pick.length ? `<div class="soft small">อ่านได้เป็น</div>${pick.map(x => `<div><span class="mono">${raw(x[0])}</span> → <b>${fullDate(x[1])}</b></div>`).join('')}` : ''}${bad.length ? `<div class="flag">อ่านไม่ได้ ${bad.length.toLocaleString()} แถว เช่น ${[...new Set(bad.map(x => raw(x[0])))].slice(0, 3).join(', ')}</div>` : ''}${k !== 'ser' && dfmt[k].sure === false ? '<div class="flag">ตัวเลขในกลุ่มนี้ตีความได้หลายแบบ กรุณาตรวจว่าวันที่ เดือน และปีถูกต้อง</div>' : ''}`;
+    };
+    [...keys, ...(ser.length ? ['ser'] : [])].forEach(ex);
+    $$('.dg [data-p]').forEach(x => x.onchange = () => { const g = x.closest('.dg'), k = g.dataset.g; dfmt[k] = { p: $$('[data-p]', g).map(y => y.value).join('') }; ex(k); check(); });
+    if ($('#serm')) { $('#serm').value = serMode; $('#serm').onchange = () => { serMode = $('#serm').value; ex('ser'); check(); }; }
+    bindOutFmt(v => { outFmt = v; });
   };
   const build = () => {
     const out = [], warn = [], seen = {}, have = new Set(S.assets.map(a => a.no));
@@ -765,7 +846,7 @@ function sImport() {
       Object.entries(map).forEach(([k, i]) => {
         let v = r[i]; if (v == null || String(v).trim() === '') return;
         if (k === 'no') v = normNo(v);
-        else if (k === 'acquired') { const p = parseDate(v); if (p === null) { warn.push([line, `อ่านวันที่ "${v}" ไม่ได้ จะเว้นว่างไว้`]); return; } v = p; }
+        else if (k === 'acquired') { const p = readDate(v); if (!p) { warn.push([line, `อ่านวันที่ "${v}" ไม่ได้ จะเว้นว่างไว้`]); return; } v = p; }
         else if (k === 'price' || k === 'life') { const p = parseNum(v); if (p === null) { warn.push([line, `อ่าน${LABEL[k]} "${v}" ไม่ได้ จะเว้นว่างไว้`]); return; } v = p; }
         else v = String(v).replace(/\s+/g, ' ').trim();
         if (k === 'year') { v = arab(v).replace(/\D/g, ''); if (v.length === 2) v = '25' + v; if (/^20\d\d$/.test(v)) v = String(+v + 543); if (!/^25\d\d$/.test(v)) { warn.push([line, 'อ่านปีงบประมาณไม่ได้ จะเว้นว่างไว้']); return; } }
@@ -785,16 +866,91 @@ function sImport() {
   const check = () => {
     if (map.no === undefined) { $('#chk').innerHTML = '<p class="note warn">กรุณาจับคู่คอลัมน์ "เลขที่ครุภัณฑ์" ก่อน</p>'; return; }
     const { out, warn, dup, fresh } = build();
-    $('#chk').innerHTML = `<div class="card"><h2>4. ตรวจก่อนนำเข้า</h2><p>พร้อมนำเข้า <b>${(out.length - dup).toLocaleString()}</b> รายการใหม่${dup ? ` · มีในระบบแล้ว <b>${dup}</b> รายการ` : ''}</p>
+    $('#chk').innerHTML = `<div class="card"><h2>5. ตรวจก่อนนำเข้า</h2><p>พร้อมนำเข้า <b>${(out.length - dup).toLocaleString()}</b> รายการใหม่${dup ? ` · มีในระบบแล้ว <b>${dup}</b> รายการ` : ''}</p>
     ${fresh.length ? `<p>จะเพิ่มในหน้าตั้งค่าให้อัตโนมัติ:</p><ul class="small">${fresh.map(([t, v]) => `<li>${t} ${v.length} รายการ: ${esc(v.slice(0, 12).join(', '))}${v.length > 12 ? ' …' : ''}</li>`).join('')}</ul>` : ''}
     ${warn.length ? `<details class="note warn"><summary>ข้อควรตรวจ ${warn.length} จุด</summary><ul class="small">${warn.slice(0, 200).map(w => `<li>แถว ${w[0]}: ${esc(w[1])}</li>`).join('')}${warn.length > 200 ? `<li>และอีก ${warn.length - 200} จุด</li>` : ''}</ul></details>` : ''}
     <button class="btn pri" id="doimp" ${out.length ? '' : 'disabled'}>นำเข้าข้อมูล</button></div>`;
     $('#doimp').onclick = e => busy(e.target, async () => {
+      if (map.acquired !== undefined) {
+        if (!outFmt || Object.entries(dfmt).some(([, x]) => !okParts(x.p))) throw new Error('ขั้นที่ 3: แต่ละแบบต้องมีวันที่ เดือน และปี อย่างละหนึ่งส่วน');
+        const cur = fmtOf(S.dateFmt); if (outFmt !== cur.p + '|' + cur.st) {
+          if (S.dateFmt === undefined) throw new Error('การเปลี่ยนรูปแบบวันที่ต้องอัปเดต script.gs ก่อน ไปที่ ตั้งค่า → ฐานข้อมูล'); // สคริปต์รุ่นเก่าไม่รู้จักค่านี้
+          await api('saveMeta', { dateFmt: outFmt });
+        }
+      }
       const r = await api('importAssets', { rows: out, dupMode: $('#dup').value }); await load();
       const miss = S.assets.filter(a => missing(a).length).length;
       $('#im').innerHTML = `<div class="card"><h2>นำเข้าเสร็จแล้ว</h2><p>เพิ่มใหม่ <b>${r.added.toLocaleString()}</b> · ปรับปรุง <b>${r.updated}</b> · ข้าม <b>${r.skipped}</b>${r.errors.length ? ` · ไม่สำเร็จ <b>${r.errors.length}</b>` : ''}</p>${r.errors.length ? `<ul class="small">${r.errors.slice(0, 100).map(x => `<li>แถว ${esc(x.line)}: ${esc(x.error)}</li>`).join('')}</ul>` : ''}
       <button class="btn pri" id="gm">ดูรายการที่ข้อมูลยังไม่ครบ (${miss.toLocaleString()})</button></div>`;
       $('#gm').onclick = () => { S.filter = { status: '*', flag: 'miss' }; S.q = ''; location.hash = '#/list'; };
+    });
+  };
+}
+
+// ---------- จัดการข้อมูล: สำรอง นำกลับ เริ่มใหม่ ----------
+const BKEY = 'krupan-backup';
+async function saveBackupFile(tables, at, fmt = S.dateFmt) {
+  await loadLib('lib/xlsx.full.min.js');
+  const { p, st } = fmtOf(fmt), f = p + '|' + st, wb = XLSX.utils.book_new(), add = (name, rows) => { const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = rows[0].map(() => ({ wch: 22 })); XLSX.utils.book_append_sheet(wb, ws, name); };
+  const str = v => v === undefined || v === null ? '' : v;
+  add('ครุภัณฑ์', [['ลำดับที่', ...FIELDS.map(x => x[1]), 'รหัสระบบ', 'แก้ไขล่าสุด', 'แก้ไขโดย'], ...tables.assets.map(a => [a.seq, ...FIELDS.map(([k]) => k === 'acquired' ? thDate(a.acquired, f) : str(a[k])), str(a.id), str(a.updatedAt), str(a.updatedBy)])]);
+  Object.entries(LOOK).forEach(([k, [t]]) => add('ตั้งค่า ' + t, [['รหัส', 'ชื่อ', 'อยู่ในประเภท', 'ข้อมูลเพิ่มเติม'], ...tables[k].map(x => [str(x.id), str(x.name), str(x.parent), str(x.extra)])]));
+  add('ข้อมูลสำรอง', [['หัวข้อ', 'ค่า'], ['ชนิดไฟล์', BKEY], ['รูปแบบวันที่', f], ['สำรองเมื่อ', at], ['จำนวนครุภัณฑ์', tables.assets.length], ['คำเตือน', 'อย่าลบแท็บนี้ ระบบใช้ตรวจไฟล์ตอนนำกลับ']]);
+  const d = new Date(at), z = n => String(n).padStart(2, '0');
+  XLSX.writeFile(wb, `สำรองครุภัณฑ์_${d.getFullYear() + 543}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.xlsx`);
+}
+async function readBackupFile(file) {
+  await loadLib('lib/xlsx.full.min.js');
+  const wb = XLSX.read(await file.arrayBuffer()), rows = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: '', raw: true }) : null;
+  const info = Object.fromEntries((rows('ข้อมูลสำรอง') || []).map(r => [r['หัวข้อ'], r['ค่า']])), list = rows('ครุภัณฑ์');
+  if (info['ชนิดไฟล์'] !== BKEY || !list) throw new Error('ไฟล์นี้ไม่ใช่ไฟล์สำรองของระบบ ถ้าเป็นไฟล์ Excel ทั่วไป ให้ใช้เมนู "นำเข้า Excel"');
+  const { p } = fmtOf(info['รูปแบบวันที่']), bad = [];
+  const tables = { assets: list.map((r, i) => {
+    const a = { seq: r['ลำดับที่'], id: String(r['รหัสระบบ'] ?? ''), updatedAt: String(r['แก้ไขล่าสุด'] ?? ''), updatedBy: String(r['แก้ไขโดย'] ?? '') };
+    FIELDS.forEach(([k, l]) => { a[k] = typeof r[l] === 'number' && !['price', 'life'].includes(k) ? (k === 'acquired' ? r[l] : String(r[l])) : r[l] ?? ''; });
+    if (a.acquired !== '') { const x = splitDate(a.acquired), iso = x && (x.ser ? readSerial(x.ser) : readParts(x.t, p)); if (!iso) bad.push(`แถว ${i + 2}: ${a.acquired}`); a.acquired = iso || ''; }
+    return a;
+  }).filter(a => a.no !== '') };
+  if (bad.length) throw new Error('อ่านวันที่ในไฟล์สำรองไม่ได้ ' + bad.length + ' แถว เช่น ' + bad.slice(0, 3).join(', '));
+  Object.entries(LOOK).forEach(([k, [t]]) => { const r = rows('ตั้งค่า ' + t); if (!r) throw new Error('ไฟล์สำรองขาดแท็บ "ตั้งค่า ' + t + '"'); tables[k] = r.map(x => ({ id: String(x['รหัส'] ?? ''), name: String(x['ชื่อ'] ?? ''), parent: String(x['อยู่ในประเภท'] ?? ''), extra: String(x['ข้อมูลเพิ่มเติม'] ?? '') })); });
+  return { tables, at: info['สำรองเมื่อ'] };
+}
+async function sData() {
+  $('#st').innerHTML = '<p class="soft">กำลังโหลด…</p>';
+  let list;
+  try { list = await api('backupList'); } catch (e) {
+    if (location.hash.includes('settings/data')) $('#st').innerHTML = /ไม่รู้จักคำสั่ง/.test(e.message) ? `<div class="card"><p class="note warn">เมนูนี้ต้องใช้ script.gs รุ่น ${SCRIPT_VERSION}</p><a class="btn pri" href="#/settings/database">ไปหน้าอัปเดตสคริปต์</a></div>` : `<p class="note bad">${esc(e.message)}</p>`;
+    return;
+  }
+  if (!/settings\/data$/.test(location.hash)) return;
+  const n = S.assets.length;
+  $('#st').innerHTML = `<div class="card"><h2>สำรองข้อมูล</h2><p class="soft">เก็บรายการครุภัณฑ์และรายการตั้งค่าทั้งหมด ไว้ในระบบและดาวน์โหลดเป็น Excel พร้อมกัน (ไม่รวมบัญชีผู้ใช้)</p>
+  <div class="row"><label class="f" style="flex:1;min-width:220px"><span>หมายเหตุ</span><input id="bn" placeholder="เช่น ก่อนตรวจนับประจำปี"></label><button class="btn pri" id="bk" style="align-self:end">สำรอง ${n.toLocaleString()} รายการ</button></div></div>
+  <div class="card"><h2>นำข้อมูลกลับมา</h2><p class="soft">ข้อมูลปัจจุบันจะถูกแทนที่ทั้งหมดด้วยชุดที่เลือก โดยระบบสำรองของปัจจุบันไว้ให้ก่อนเสมอ</p>
+  <div class="tbl"><table><thead><tr><th>เวลา</th><th>หมายเหตุ</th><th class="n">ครุภัณฑ์</th><th></th></tr></thead><tbody>${list.map(b => `<tr><td>${thTime(b.at)}<div class="soft small">${esc(b.by)}</div></td><td>${esc(b.note)}${b.auto ? '<div class="soft small">สำรองอัตโนมัติ</div>' : ''}</td><td class="n">${Number(b.count).toLocaleString()}</td><td class="n"><button class="btn" data-r="${b.id}">นำกลับมา</button> <button class="btn" data-x="${b.id}">ดาวน์โหลด Excel</button> <button class="btn bad" data-k="${b.id}">ลบ</button></td></tr>`).join('') || '<tr><td colspan="4" class="soft">ยังไม่มีข้อมูลสำรองในระบบ</td></tr>'}</tbody></table></div>
+  <label class="f" style="margin-top:16px"><span>หรือนำกลับจากไฟล์ Excel ที่สำรองไว้</span><input type="file" id="bf" accept=".xlsx"></label><p class="soft small" style="margin-bottom:0">ระบบเก็บชุดที่สำรองเองได้ 20 ชุด และชุดอัตโนมัติล่าสุด 5 ชุด</p></div>
+  <form class="card" id="dfm"><h2>รูปแบบวันที่ที่ระบบแสดงและส่งออก</h2>${outFmtHtml(S.dateFmt)}<button class="btn pri" style="margin-top:12px">บันทึกรูปแบบ</button></form>
+  <form class="card" id="cl"><h2>เริ่มนำเข้าใหม่</h2><p class="note bad">ลบครุภัณฑ์ทั้งหมด ${n.toLocaleString()} รายการออกจากระบบ ระบบจะสำรองไว้ให้ก่อนลบ</p>
+  <label class="check"><input type="checkbox" name="lk">ลบรายการตั้งค่าด้วย (ปีงบประมาณ ประเภท ชนิด แหล่งที่มา ส่วนงาน ผู้รับผิดชอบ)</label>
+  <label class="f"><span>พิมพ์ว่า "ลบทั้งหมด" เพื่อยืนยัน</span><input name="c" autocomplete="off"></label><button class="btn bad" style="margin-top:12px">ลบของเดิม แล้วไปหน้านำเข้า Excel</button></form>`;
+  const find = id => list.find(b => b.id === id), done = async c => { await load(); S.sel.clear(); LJ.ids.clear(); resetLJ(); toast(`นำข้อมูลกลับมาแล้ว ${c} รายการ`); sData(); };
+  $('#bk').onclick = e => busy(e.target, async () => { const b = await api('backupNow', { note: $('#bn').value }); await saveBackupFile(await api('backupGet', { id: b.id }), b.at); toast('สำรองไว้ในระบบและดาวน์โหลด Excel แล้ว'); sData(); });
+  $$('[data-x]').forEach(x => x.onclick = () => busy(x, async () => saveBackupFile(await api('backupGet', { id: x.dataset.x }), find(x.dataset.x).at)));
+  $$('[data-r]').forEach(x => x.onclick = () => { const b = find(x.dataset.r); if (confirm(`แทนที่ข้อมูลปัจจุบัน ${n} รายการ ด้วยข้อมูลสำรอง ${thTime(b.at)} (${b.count} รายการ)?`)) busy(x, async () => done((await api('restore', { id: b.id })).count)); });
+  $$('[data-k]').forEach(x => x.onclick = () => { if (confirm(`ลบข้อมูลสำรอง ${thTime(find(x.dataset.k).at)} ถาวร?`)) busy(x, async () => { await api('backupDelete', { id: x.dataset.k }); sData(); }); });
+  $('#bf').onchange = async ev => {
+    const file = ev.target.files[0]; if (!file) return;
+    try { const b = await readBackupFile(file); if (confirm(`แทนที่ข้อมูลปัจจุบัน ${n} รายการ ด้วยข้อมูลในไฟล์ (${b.tables.assets.length} รายการ)?`)) { toast('กำลังนำข้อมูลกลับมา…'); await done((await api('restore', { tables: b.tables })).count); } } catch (e) { toast(e.message, true); }
+    if ($('#bf')) $('#bf').value = '';
+  };
+  let fmt = ''; bindOutFmt(v => { fmt = v; });
+  $('#dfm').onsubmit = ev => { ev.preventDefault(); busy($('.pri', ev.target), async () => { if (!fmt) throw new Error('ต้องมีวันที่ เดือน และปี อย่างละหนึ่งส่วน'); await api('saveMeta', { dateFmt: fmt }); S.dateFmt = fmt; toast('บันทึกรูปแบบวันที่แล้ว'); }); };
+  $('#cl').onsubmit = ev => {
+    ev.preventDefault(); const f = ev.target.elements;
+    busy($('.bad.btn', ev.target), async () => {
+      if (f.c.value.trim() !== 'ลบทั้งหมด') throw new Error('พิมพ์คำว่า "ลบทั้งหมด" ให้ตรงก่อน');
+      const r = await api('clearAssets', { confirm: 'ลบทั้งหมด', lookups: f.lk.checked }); await load(); S.sel.clear(); LJ.ids.clear(); resetLJ();
+      toast(`ลบแล้ว ${r.removed} รายการ และสำรองไว้ให้แล้ว`); location.hash = '#/settings/import';
     });
   };
 }
