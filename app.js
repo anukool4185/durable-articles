@@ -55,7 +55,7 @@ async function apiTo(url, action, data) {
   if (!r.ok) { const e = new Error(r.error || 'เกิดข้อผิดพลาด'); e.code = r.code; throw e; }
   return r.data;
 }
-async function load() { Object.assign(S, await api('load')); }
+async function load() { Object.assign(S, await api('load')); reorder(); }
 async function derive(username, pass) {
   if (!crypto.subtle) throw new Error('ต้องเปิดหน้าเว็บผ่าน https');
   const enc = new TextEncoder();
@@ -118,7 +118,7 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.11', SCRIPT_VERSION = '1.2';
+const APP_VERSION = '1.13', SCRIPT_VERSION = '1.4';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -294,21 +294,22 @@ function vAccount() {
 const F_LOOK = [['years', 'year'], ['categories', 'category'], ['kinds', 'kind'], ['sources', 'source'], ['depts', 'dept'], ['persons', 'person']];
 const F_TEXT = [['no', 'เลขที่ครุภัณฑ์'], ['name', 'รายการครุภัณฑ์'], ['sourceNo', 'เลขครุภัณฑ์จากแหล่งที่มา']];
 const F_NUM = [['seq', 'ลำดับที่'], ['price', 'ราคาต่อหน่วย (บาท)'], ['life', 'อายุการใช้งาน (ปี)'], ['age', 'อายุการใช้งานปัจจุบัน (ปี)']];
-const F_FLAG = { miss: 'ข้อมูลยังไม่ครบ', old: 'เกินอายุการใช้งาน', ok: 'ยังไม่เกินอายุการใช้งาน' };
+const F_FLAG = { miss: 'ข้อมูลยังไม่ครบ', old: 'เกินอายุการใช้งาน', ok: 'ยังไม่เกินอายุการใช้งาน', dup: 'เลขที่ครุภัณฑ์ซ้ำกัน' };
 const canSee = k => S.user || !['price', 'person', 'sourceNo'].includes(k);
 const numOf = (a, k) => k === 'age' ? (months(a.acquired) === null ? null : Math.floor(months(a.acquired) / 12)) : a[k] === '' || a[k] == null ? null : Number(a[k]);
 const isMulti = t => /,|ถึง|~/.test(t);
 function filtered(ignoreStatus, f = S.filter, text = S.q) {
   const q = arab(text).toLowerCase().split(/\s+/).filter(Boolean), nos = f.tno && isMulti(f.tno) ? new Set(parseNums(f.tno).found) : null;
   const has = v => v !== undefined && v !== '';
-  return S.assets.filter(a => (ignoreStatus || f.status === '*' || (a.status || '') === f.status)
+  const dups = f.flag === 'dup' ? new Set(dupGroups().flat()) : null;
+  return sorted(S.assets.filter(a => (ignoreStatus || f.status === '*' || (a.status || '') === f.status)
     && F_LOOK.every(([, k]) => !f[k] || a[k] === f[k])
     && F_TEXT.every(([k]) => { const t = f['t' + k]; return !t || (k === 'no' && nos ? nos.has(a) : String(a[k] || '').toLowerCase().includes((k === 'name' ? t.trim() : normNo(t)).toLowerCase())); })
     && F_NUM.every(([k]) => { const lo = f[k + '0'], hi = f[k + '1']; if (!has(lo) && !has(hi)) return true; const v = numOf(a, k); return v !== null && (!has(lo) || v >= +lo) && (!has(hi) || v <= +hi); })
     && ((!f.date0 && !f.date1) || (a.acquired && (!f.date0 || a.acquired >= f.date0) && (!f.date1 || a.acquired <= f.date1)))
     && (!f.blank || a[f.blank] === '' || a[f.blank] == null)
-    && (!f.flag || (f.flag === 'miss' ? missing(a).length : f.flag === 'old' ? overLife(a) : !overLife(a) && a.acquired && a.life !== ''))
-    && q.every(w => [a.no, a.name, a.sourceNo, a.person, a.dept, a.kind].some(v => String(v || '').toLowerCase().includes(w))));
+    && (!f.flag || (f.flag === 'miss' ? missing(a).length : f.flag === 'dup' ? dups.has(a) : f.flag === 'old' ? overLife(a) : !overLife(a) && a.acquired && a.life !== ''))
+    && q.every(w => [a.no, a.name, a.sourceNo, a.person, a.dept, a.kind].some(v => String(v || '').toLowerCase().includes(w)))));
 }
 /** เงื่อนไขที่ใช้อยู่ เป็นคู่ [ช่องที่ต้องล้าง, ข้อความ] */
 function describe(f, fmt) {
@@ -352,9 +353,10 @@ function vList() {
   page(`<div class="head"><h1>รายการครุภัณฑ์</h1><div class="row"><button class="btn" id="re">รีเฟรช</button>${S.user ? '<button class="btn" id="xls">ส่งออก Excel</button><button class="btn" id="plist">พิมพ์รายการ</button><a class="btn pri" href="#/new">เพิ่มครุภัณฑ์</a>' : ''}</div></div>
   <div class="tabs" id="tabs"></div>
   <input id="q" type="search" aria-label="ค้นหา" placeholder="ค้นหาเลขที่ ชื่อรายการ ${S.user ? 'ผู้รับผิดชอบ ' : ''}หรือสถานที่" value="${esc(S.q)}">
-  ${filterHtml(f)}
+  ${filterHtml(f)}${sortHtml()}
   <div id="rows"></div>`, 'list');
   $('#q').oninput = e => { S.q = e.target.value; S.shown = 100; drawRows(); };
+  bindSort(() => { S.shown = 100; drawRows(); });
   bindFilter(f, () => { S.shown = 100; drawRows(); }, () => { S.shown = 100; vList(); });
   $('#re').onclick = e => busy(e.target, async () => { await load(); vList(); });
   if ($('#xls')) $('#xls').onclick = e => busy(e.target, exportXlsx);
@@ -397,7 +399,24 @@ function drawBulk() {
     const ch = await api('bulkUpdate', { ids: [...S.sel], patch }); ch.forEach(put); S.sel.clear(); drawRows(); toast(`ปรับปรุงแล้ว ${ch.length} รายการ`);
   });
 }
-function put(a) { const i = S.assets.findIndex(x => x.id === a.id); i < 0 ? S.assets.push(a) : S.assets[i] = a; }
+function put(a) { const i = S.assets.findIndex(x => x.id === a.id); i < 0 ? S.assets.push(a) : S.assets[i] = a; reorder(); }
+
+// ---------- การเรียงลำดับ และเลขที่ซ้ำ ----------
+const noKey = n => normNo(n).toUpperCase();
+const yearOf = a => +(a.year || fiscal(a.acquired)) || 9999; // ไม่มีปี ไปอยู่ท้าย
+const cmpText = (a, b) => { a = String(a || ''); b = String(b || ''); return a === b ? 0 : !a ? 1 : !b ? -1 : a.localeCompare(b, 'th'); };
+const CMP = { year: (a, b) => yearOf(a) - yearOf(b), no: (a, b) => cmpNo(noKey(a.no), noKey(b.no)), category: (a, b) => cmpText(a.category, b.category), kind: (a, b) => cmpText(a.kind, b.kind), name: (a, b) => cmpText(a.name, b.name) };
+const SORTS = { std: ['year', 'no', 'category', 'kind', 'name'], cat: ['category', 'kind', 'year', 'no', 'name'], no: ['no', 'year', 'category', 'kind', 'name'], name: ['name', 'year', 'no', 'category', 'kind'] };
+const SORT_T = { year: 'ปี', no: 'เลขที่', category: 'ประเภท', kind: 'ชนิด', name: 'รายการ' };
+const sortText = k => SORTS[k].map(x => SORT_T[x]).join(' → ');
+const sortKey = () => SORTS[store.get('sort')] ? store.get('sort') : 'std';
+const by = keys => (a, b) => { for (const k of keys) { const c = CMP[k](a, b); if (c) return c; } return 0; };
+const sorted = (list, k = sortKey()) => [...list].sort(by(SORTS[k]));
+/** ลำดับที่ของทะเบียน = ตำแหน่งตามการเรียงมาตรฐานเสมอ */
+function reorder() { S.assets = sorted(S.assets, 'std'); S.assets.forEach((a, i) => { a.seq = i + 1; }); }
+function dupGroups(list = S.assets) { const m = new Map(); list.forEach(a => { const k = noKey(a.no); m.has(k) ? m.get(k).push(a) : m.set(k, [a]); }); return [...m.values()].filter(g => g.length > 1); }
+const sortHtml = () => `<label class="f" style="margin:10px 0"><span>เรียงตาม</span><select id="srt">${Object.keys(SORTS).map(k => `<option value="${k}" ${k === sortKey() ? 'selected' : ''}>${sortText(k)}</option>`).join('')}</select></label>`;
+function bindSort(cb) { $('#srt').onchange = () => { store.set('sort', $('#srt').value); resetLJ(); cb(); }; }
 async function exportXlsx() {
   await loadLib('lib/xlsx.full.min.js');
   const rows = filtered().map(a => ({ 'ลำดับที่': a.seq, ...Object.fromEntries(FIELDS.flatMap(([k, l]) => k === 'acquired' ? [[l, thDate(a.acquired)]] : k === 'status' ? [['อายุการใช้งานปัจจุบัน', ageText(a.acquired)], [l, a[k]]] : [[l, a[k]]])) }));
@@ -422,7 +441,7 @@ function vAsset(id) {
   if (!u) { $('#li').onclick = () => store.set('next', location.hash); return; }
   $('#lb1').onclick = () => { LJ.ids = new Set([a.id]); LJ.nums = ''; resetLJ(); };
   $('#qs').onsubmit = ev => { ev.preventDefault(); const s = ev.target.s.value; busy($('button', ev.target), async () => { if (!s) throw new Error('กรุณาเลือกสภาพ'); put(await api('saveAsset', { id: a.id, updatedAt: a.updatedAt, asset: { status: s } })); toast('เปลี่ยนสภาพเป็น "' + s + '" แล้ว'); vAsset(id); }); };
-  if ($('#del')) $('#del').onclick = e => { if (confirm(`ลบ ${a.no} ออกจากระบบถาวร?\nหากเลิกใช้งานแล้ว ควรเปลี่ยนสภาพเป็น "จำหน่าย" แทนการลบ`)) busy(e.target, async () => { await api('deleteAsset', { id: a.id }); S.assets = S.assets.filter(x => x.id !== a.id); S.sel.delete(a.id); LJ.ids.delete(a.id); saveLJ(); toast('ลบแล้ว'); location.hash = '#/list'; }); };
+  if ($('#del')) $('#del').onclick = e => { if (confirm(`ลบ ${a.no} ออกจากระบบถาวร?\nหากเลิกใช้งานแล้ว ควรเปลี่ยนสภาพเป็น "จำหน่าย" แทนการลบ`)) busy(e.target, async () => { await api('deleteAsset', { id: a.id }); S.assets = S.assets.filter(x => x.id !== a.id); reorder(); S.sel.delete(a.id); LJ.ids.delete(a.id); saveLJ(); toast('ลบแล้ว'); location.hash = '#/list'; }); };
   api('history', { id }).then(h => { if ($('#hist')) $('#hist').innerHTML = h.map(l => `<li><b>${esc(l.action)}</b> <span class="soft small">${thTime(l.at)} · ${esc(l.by)}</span><br>${esc(l.detail).split(' | ').join('<br>')}</li>`).join('') || '<li class="soft">ยังไม่มีประวัติ</li>'; }).catch(e => { if ($('#hist')) $('#hist').innerHTML = `<li>${esc(e.message)}</li>`; });
 }
 
@@ -551,7 +570,7 @@ function parseNums(text) {
 }
 function labelJob() {
   const ticked = S.assets.filter(a => LJ.ids.has(a.id)), { found, bad } = parseNums(LJ.nums);
-  const list = [...new Set([...ticked, ...found])];
+  const list = sorted([...new Set([...ticked, ...found])]);
   const s = LJ.start.trim(); let start = 0, err = '';
   if (s && list.length) {
     const i = list.findIndex(a => a.no === normNo(s));
@@ -570,7 +589,7 @@ function lPick() {
   const f = LJ.filter;
   $('#lb').innerHTML = `<p class="soft">กรองแล้วติ๊กเลือก จากนั้นกรองใหม่และติ๊กเพิ่มได้เรื่อยๆ รายการที่ติ๊กไว้จะไม่หาย</p>
   <input id="q" type="search" aria-label="ค้นหา" placeholder="ค้นหาเลขที่ ชื่อรายการ ผู้รับผิดชอบ หรือสถานที่" value="${esc(LJ.q)}">
-  <label class="f" style="margin-top:10px"><span>สภาพปัจจุบัน</span><select data-f="status"><option value="*">ทั้งหมด</option>${S.lookups.statuses.map(s => `<option ${s.name === f.status ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>${filterHtml(f)}
+  <label class="f" style="margin-top:10px"><span>สภาพปัจจุบัน</span><select data-f="status"><option value="*">ทั้งหมด</option>${S.lookups.statuses.map(s => `<option ${s.name === f.status ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>${filterHtml(f)}${sortHtml()}
   <label class="check"><input type="checkbox" id="only" ${LJ.only ? 'checked' : ''}>แสดงเฉพาะรายการที่ติ๊กไว้แล้ว</label><div id="lrows"></div>`;
   $('#q').oninput = e => { LJ.q = e.target.value; LJ.shown = 100; rows(); };
   $('#only').onchange = e => { LJ.only = e.target.checked; LJ.shown = 100; rows(); };
@@ -595,6 +614,7 @@ function lPick() {
       const k = list.filter(a => LJ.ids.has(a.id)).length; all.checked = k === list.length; all.indeterminate = k > 0 && k < list.length;
     });
   };
+  bindSort(() => { LJ.shown = 100; rows(); });
   bindFilter(f, () => { LJ.shown = 100; rows(); }, () => { LJ.shown = 100; lPick(); });
   rows();
 }
@@ -631,7 +651,7 @@ function lPrint() {
     store.set('lt', G.t); store.set('ls', $('#ls').value);
     LJ.page = Math.max(0, Math.min(LJ.page, G.pages - 1));
     $('#jcount').textContent = J.list.length; $('#lob').hidden = per === 1;
-    $('#lsum').innerHTML = `ติ๊กเลือกไว้ <b>${J.ticked}</b> · จากเลขที่ใส่ <b>${J.typed}</b> · รวมไม่ซ้ำ <b>${J.list.length}</b> รายการ ${J.ticked ? '<button type="button" class="btn" id="lx">ล้างที่ติ๊กไว้</button>' : ''}${J.bad.length ? `<p class="note bad" style="margin:10px 0 0">ไม่พบในระบบ: ${esc(J.bad.join(', '))}</p>` : ''}`;
+    $('#lsum').innerHTML = `<div class="soft small">พิมพ์เรียงตาม ${sortText(sortKey())} (เปลี่ยนได้ที่แท็บเลือกรายการ)</div>ติ๊กเลือกไว้ <b>${J.ticked}</b> · จากเลขที่ใส่ <b>${J.typed}</b> · รวมไม่ซ้ำ <b>${J.list.length}</b> รายการ ${J.ticked ? '<button type="button" class="btn" id="lx">ล้างที่ติ๊กไว้</button>' : ''}${J.bad.length ? `<p class="note bad" style="margin:10px 0 0">ไม่พบในระบบ: ${esc(J.bad.join(', '))}</p>` : ''}`;
     if ($('#lx')) $('#lx').onclick = () => { LJ.ids.clear(); again(); };
     $('#lerr').innerHTML = J.err ? `<p class="note bad">${esc(J.err)}</p>` : n && J.start ? `<p class="note warn">ข้าม ${J.start} รายการแรก เริ่มพิมพ์ที่รายการที่ ${J.start + 1}: <span class="mono">${esc(J.list[J.start].no)}</span></p>` : '';
     $('#go').disabled = !n; $('#go').textContent = n ? `พิมพ์ ${n.toLocaleString()} ดวง (${G.pages.toLocaleString()} แผ่น)` : 'พิมพ์';
@@ -668,10 +688,11 @@ async function doPrint(css, html) {
 const PCOLS = [['seq', 'ลำดับที่', 'n'], ...FIELDS.flatMap(([k, l]) => { const c = [k, l, k === 'price' || k === 'life' ? 'n' : ['acquired', 'no', 'year'].includes(k) ? 'w' : '']; return k === 'status' ? [['age', 'อายุการใช้งานปัจจุบัน', 'w'], c] : [c]; })];
 const PDEF = ['seq', 'acquired', 'no', 'name', 'category', 'price', 'source', 'dept', 'life', 'age', 'status', 'person'];
 function printList() {
-  const all = filtered(), picked = S.assets.filter(a => S.sel.has(a.id));
+  const all = filtered(), picked = sorted(S.assets.filter(a => S.sel.has(a.id)));
   if (!all.length && !picked.length) throw new Error('ไม่มีรายการให้พิมพ์');
   let o = {}; try { o = JSON.parse(store.get('plist') || '{}') || {}; } catch { /* ใช้ค่าเริ่มต้น */ }
   const cols = new Set(Array.isArray(o.cols) && o.cols.length ? o.cols : PDEF), sys = fmtOf(S.dateFmt), era = ['b', 'c'].includes(o.era) ? o.era : sys.p.includes('c') ? 'c' : 'b', st = ['short', 'full', 'num'].includes(o.st) ? o.st : sys.st;
+  const own = S.committees || [], sets = [...own.map(c => [c.id, `${c.name} (${c.members.length} คน)`]), ['blank', 'ช่องว่าง 3 คน (เขียนชื่อเอง)'], ['none', 'ไม่มีช่องลงชื่อ']], set = sets.some(x => x[0] === o.set) ? o.set : sets[0][0];
   const d = document.createElement('dialog'), pickOpt = (v, list) => list.map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('');
   d.style.cssText = 'border:0;border-radius:12px;padding:22px;width:min(94vw,720px);max-height:92vh;overflow:auto;color:var(--ink)';
   d.innerHTML = `<form id="pf2"><h2>พิมพ์รายการครุภัณฑ์</h2>
@@ -681,38 +702,131 @@ function printList() {
   <div class="filters" style="margin:0"><label class="f"><span>ปีที่พิมพ์</span><select name="era">${pickOpt(era, [['b', 'พ.ศ.'], ['c', 'ค.ศ.']])}</select></label>
   <label class="f"><span>แบบของเดือน</span><select name="st">${pickOpt(st, [['short', 'ม.ค.'], ['full', 'มกราคม'], ['num', '01 (ตัวเลข)']])}</select></label>
   <label class="f"><span>แนวกระดาษ A4</span><select name="dir">${pickOpt(o.dir || 'landscape', [['landscape', 'แนวนอน'], ['portrait', 'แนวตั้ง']])}</select></label></div>
+  <fieldset style="border:1px solid var(--line);border-radius:8px;margin:14px 0;padding:10px 14px"><legend><b>ช่องลงชื่อและหัวกระดาษ</b></legend><div class="filters" style="margin:0">
+  <label class="f"><span>กรรมการลงชื่อ</span><select name="set">${sets.map(([k, t]) => `<option value="${esc(k)}" ${k === set ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+  <label class="f"><span>ตำแหน่งช่องลงชื่อ</span><select name="spos">${pickOpt(o.spos === 'all' ? 'all' : 'last', [['last', 'เฉพาะแผ่นสุดท้าย'], ['all', 'ท้ายทุกแผ่น']])}</select></label></div>
+  <label class="check"><input type="checkbox" name="hall" ${o.hall ? 'checked' : ''}>พิมพ์หัวกระดาษทุกแผ่น (ไม่เลือก = เฉพาะแผ่นแรก)</label><a href="#/settings/committee" id="pset">เพิ่มหรือแก้ไขชุดกรรมการ</a></fieldset>
   <p class="soft small" id="pex"></p><div class="row" style="justify-content:flex-end"><button type="button" class="btn" id="pno">ยกเลิก</button><button class="btn pri">พิมพ์</button></div></form>`;
   document.body.append(d); d.onclose = () => d.remove(); d.showModal();
   const f = $('#pf2').elements, fmt = () => sys.p.replace(/[bc]/, f.era.value) + '|' + f.st.value, chosen = () => $$('[name=col]:checked', d).map(x => x.value);
-  const show = () => { const n = chosen().length; $('#pcn').textContent = `เลือก ${n} คอลัมน์`; $('#pex').textContent = `ตัวอย่าง: วันที่ได้มา ${thDate('2023-01-31', fmt())} · ปีงบประมาณ ${f.era.value === 'b' ? 2566 : 2023}` + (n > 8 && f.dir.value === 'portrait' ? ' · เลือกหลายคอลัมน์ แนะนำแนวนอน' : ''); $('.pri', d).disabled = !n; };
+  const show = () => { const n = chosen().length; $('#pcn').textContent = `เลือก ${n} คอลัมน์`; $('#pex').textContent = `ตัวอย่าง: วันที่ได้มา ${thDate('2023-01-31', fmt())} · ปีงบประมาณ ${f.era.value === 'b' ? 2566 : 2023}` + (n > 8 && f.dir.value === 'portrait' ? ' · เลือกหลายคอลัมน์ แนะนำแนวนอน' : ''); f.spos.disabled = f.set.value === 'none'; $('.pri', d).disabled = !n; };
   $$('[data-all]', d).forEach(b => b.onclick = () => { $$('[name=col]', d).forEach(x => { x.checked = b.dataset.all === '1'; }); show(); });
-  $('#pf2').onchange = show; show(); $('#pno').onclick = () => d.close();
+  $('#pf2').onchange = show; show(); $('#pno').onclick = () => d.close(); $('#pset').onclick = () => d.close();
   $('#pf2').onsubmit = ev => {
-    ev.preventDefault(); const p = { cols: chosen(), era: f.era.value, st: f.st.value, dir: f.dir.value }, sel = f.scope.value === 'sel', ft = fmt();
-    store.set('plist', JSON.stringify(p)); d.close(); printTable(sel ? picked : all, p, ft, sel).catch(e => toast(e.message, true));
+    ev.preventDefault(); const p = { cols: chosen(), era: f.era.value, st: f.st.value, dir: f.dir.value, set: f.set.value, spos: f.spos.value, hall: f.hall.checked }, members = p.set === 'none' ? null : p.set === 'blank' ? BLANK : own.find(c => c.id === p.set).members, sel = f.scope.value === 'sel', ft = fmt();
+    store.set('plist', JSON.stringify(p)); d.close(); printTable(sel ? picked : all, p, ft, sel, members).catch(e => toast(e.message, true));
   };
 }
-function printTable(list, p, fmt, sel) {
+/** แบ่งหน้าเอง: วัดความสูงจริงของทุกแถว แล้วจัดหัวกระดาษ ตาราง และช่องลงชื่อลงแต่ละแผ่น */
+async function printTable(list, p, fmt, sel, members) {
   const ce = p.era === 'c', f = S.filter, cols = PCOLS.filter(c => p.cols.includes(c[0])), n = cols.length;
   const val = (a, k) => k === 'acquired' ? thDate(a.acquired, fmt) : k === 'age' ? ageText(a.acquired) : k === 'price' ? money(a.price) : k === 'year' && ce && /^\d{4}$/.test(a.year) ? String(a.year - 543) : a[k];
   const desc = describe(f, fmt).map(x => ce && x[0][0] === 'year' ? `ปีงบประมาณ: ${f.year - 543}` : x[1]);
   const cond = sel ? ['เฉพาะรายการที่เลือก'] : [f.status === '*' ? '' : `สภาพ: ${f.status || 'ไม่ระบุ'}`, ...desc, S.q && `ค้นหา "${S.q}"`].filter(Boolean);
   const now = new Date(), z = x => String(x).padStart(2, '0'), today = thDate(`${now.getFullYear()}-${z(now.getMonth() + 1)}-${z(now.getDate())}`, fmt) + ` ${z(now.getHours())}:${z(now.getMinutes())} น.`;
-  const size = p.dir === 'portrait' ? (n > 9 ? 6.5 : n > 6 ? 7.5 : 9) : n > 13 ? 7 : n > 10 ? 8 : n > 7 ? 9 : 10, ip = cols.findIndex(c => c[0] === 'price');
-  const total = ip < 0 ? '' : `<tr>${ip ? `<td colspan="${ip}" class="n"><b>รวมราคา</b></td>` : ''}<td class="n"><b>${money(list.reduce((s, a) => s + (Number(a.price) || 0), 0))}</b></td>${n - ip - 1 ? `<td colspan="${n - ip - 1}"></td>` : ''}</tr>`;
-  return doPrint(`@page{size:A4 ${p.dir};margin:10mm 8mm 13mm;@bottom-right{content:"หน้า " counter(page) " / " counter(pages);font:9pt "Plex Thai",sans-serif}}
-  .rep{line-height:1.4;color:#000}.rep h1{font-size:13pt;text-align:center}.rep p{text-align:center;margin:0 0 2mm;font-size:9pt}.rep table{width:100%;border-collapse:collapse}.rep thead{display:table-header-group}.rep tr{break-inside:avoid}
-  .rep th,.rep td{border:.2mm solid #555;padding:.9mm 1.2mm;color:#000;font-size:${size}pt;white-space:normal;vertical-align:top;overflow-wrap:anywhere}.rep tr:last-child td{border-bottom:.2mm solid #555}.rep th{text-align:center;font-weight:600;overflow-wrap:normal}.rep .n{text-align:right;white-space:nowrap}.rep .w{white-space:nowrap}`,
-  `<div class="rep"><h1>ทะเบียนครุภัณฑ์ ${esc(S.orgName)}</h1><p>${cond.length ? esc(cond.join(' · ')) + '<br>' : ''}${list.length.toLocaleString()} รายการ · พิมพ์เมื่อ ${today}</p><table><thead><tr>${cols.map(c => `<th>${c[1]}${c[0] === 'year' && ce ? ' (ค.ศ.)' : ''}</th>`).join('')}</tr></thead><tbody>${list.map(a => `<tr>${cols.map(c => `<td class="${c[2]}">${esc(val(a, c[0]))}</td>`).join('')}</tr>`).join('')}${total}</tbody></table></div>`);
+  const port = p.dir === 'portrait', W = port ? 210 : 297, H = port ? 297 : 210, X = 8, TOP = 9, BOT = 12, mm = 96 / 25.4;
+  const size = port ? (n > 9 ? 6.5 : n > 6 ? 7.5 : 9) : n > 13 ? 7 : n > 10 ? 8 : n > 7 ? 9 : 10, ip = cols.findIndex(c => c[0] === 'price');
+  const css = `.rep{line-height:1.4;color:#000}.rep h1{font-size:13pt;text-align:center;margin:0}.rep p{text-align:center;margin:0;padding-bottom:2mm;font-size:9pt}.rep table{width:100%;border-collapse:collapse}
+  .rep tr:last-child td{border-bottom:.2mm solid #555}.rep th,.rep td{border:.2mm solid #555;padding:.9mm 1.2mm;color:#000;font-size:${size}pt;white-space:normal;vertical-align:top;overflow-wrap:anywhere}.rep th{text-align:center;font-weight:600;overflow-wrap:normal}.rep .n{text-align:right;white-space:nowrap}.rep .w{white-space:nowrap}
+  .rep.page{padding:${TOP}mm ${X}mm 0}.rep .pn{position:absolute;right:${X}mm;bottom:5mm;font-size:9pt}.rep .bottom{position:absolute;left:${X}mm;right:${X}mm;bottom:${BOT}mm}${SIGN_CSS}`;
+  const head = `<div class="hd"><h1>ทะเบียนครุภัณฑ์ ${esc(S.orgName)}</h1><p>${cond.length ? esc(cond.join(' · ')) + '<br>' : ''}${list.length.toLocaleString()} รายการ · เรียงตาม${sortText(sortKey())} · พิมพ์เมื่อ ${today}</p></div>`;
+  const thead = `<thead><tr>${cols.map(c => `<th>${c[1]}${c[0] === 'year' && ce ? ' (ค.ศ.)' : ''}</th>`).join('')}</tr></thead>`;
+  const rows = list.map(a => `<tr>${cols.map(c => `<td class="${c[2]}">${esc(val(a, c[0]))}</td>`).join('')}</tr>`);
+  if (ip >= 0) rows.push(`<tr>${ip ? `<td colspan="${ip}" class="n"><b>รวมราคา</b></td>` : ''}<td class="n"><b>${money(list.reduce((s, a) => s + (Number(a.price) || 0), 0))}</b></td>${n - ip - 1 ? `<td colspan="${n - ip - 1}"></td>` : ''}</tr>`);
+
+  await Promise.all([400, 600].map(w => document.fonts.load(`${w} 12pt "Plex Thai"`, 'กA').catch(() => {})));
+  const box = document.createElement('div'); box.className = 'rep'; box.style.cssText = `position:absolute;left:-9999px;top:0;width:${W - 2 * X}mm;visibility:hidden`;
+  box.innerHTML = `<style>${css}</style>${head}<table>${thead}<tbody>${rows.join('')}</tbody></table><div class="sb"></div>`; document.body.append(box);
+  const pages = []; let sign = '', colg = '', over = false;
+  try {
+    const h = e => e.getBoundingClientRect().height, tb = $('table', box), tw = tb.getBoundingClientRect().width; over = tw > (W - 2 * X) * mm + 2;
+    const hh = h($('.hd', box)), th = h($('thead', box)), rh = $$('tbody tr', box).map(h); colg = `<colgroup>${$$('th', box).map(t => `<col style="width:${t.getBoundingClientRect().width / tw * 100}%">`).join('')}</colgroup>`;
+    if (members) sign = fitSign($('.sb', box), members, port ? 12 : 14);
+    const sh = members ? h($('.sg', box)) + 2 * mm : 0, full = (H - TOP - BOT - 1.5) * mm, every = p.spos === 'all';
+    const room = i => full - th - (i === 0 || p.hall ? hh : 0) - (every ? sh : 0);
+    if (room(0) < Math.max(...rh) || (!every && full - th - hh - sh < Math.max(...rh))) throw new Error('ช่องลงชื่อสูงเกินหนึ่งแผ่น กรุณาใช้แนวตั้งหรือลดจำนวนกรรมการ');
+    let cur = [], used = 0;
+    rh.forEach((x, i) => { if (cur.length && used + x > room(pages.length)) { pages.push(cur); cur = []; used = 0; } cur.push(i); used += x; });
+    pages.push(cur);
+    if (members && !every && used + sh > room(pages.length - 1)) { // ช่องลงชื่อไม่พอ: ขึ้นแผ่นใหม่พร้อมรายการท้ายๆ ไม่ให้มีแต่ลายเซ็นลอยอยู่แผ่นเดียว
+      const last = pages[pages.length - 1], mv = []; let s = 0;
+      while (last.length > 1 && mv.length < 3 && s + rh[last[last.length - 1]] + sh <= room(pages.length)) { s += rh[last[last.length - 1]]; mv.unshift(last.pop()); }
+      pages.push(mv);
+    }
+  } finally { box.remove(); }
+  if (over) toast('คอลัมน์กว้างเกินกระดาษ ลองเลือกคอลัมน์น้อยลงหรือใช้แนวนอน', true);
+  const html = pages.map((pg, i) => `<div class="page rep" style="width:${W}mm;height:${H}mm">${i === 0 || p.hall ? head : ''}${pg.length ? `<table style="table-layout:fixed">${colg}${thead}<tbody>${pg.map(k => rows[k]).join('')}</tbody></table>` : ''}${sign && (p.spos === 'all' || i === pages.length - 1) ? `<div class="${p.spos === 'all' ? 'bottom' : ''}">${sign}</div>` : ''}<div class="pn">หน้า ${i + 1} / ${pages.length}</div></div>`).join('');
+  return doPrint(`@page{size:A4 ${p.dir};margin:0}${css}`, html);
+}
+
+// ---------- ช่องลงชื่อกรรมการ ----------
+const SIGN_CSS = `.sg{color:#000;line-height:1.35}.sg-r{display:flex;justify-content:center}.sg-c{width:33.333%;padding:7mm 3mm 0;break-inside:avoid;overflow:hidden}
+ .sg-g{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:.5mm}.sg-g>*{white-space:nowrap}.sg-d{border-bottom:.35mm dotted #000;margin-bottom:.35em}.sg-n{grid-column:2;justify-self:center}.sg.wrap .sg-n{grid-column:1/-1;white-space:normal;text-align:center;overflow-wrap:anywhere}`;
+/** แถวละไม่เกิน 3 คน เศษอยู่แถวแรกพร้อมประธาน: 4 = 1+3, 5 = 2+3, 6 = 3+3, 7 = 1+3+3 */
+function signRows(m) { const out = [], k = m.length % 3 || Math.min(3, m.length); for (let i = 0; i < m.length; i += i ? 3 : k) out.push(m.slice(i, i ? i + 3 : k)); return out; }
+function signHtml(m, pt, wrap) {
+  return `<div class="sg ${wrap ? 'wrap' : ''}" style="font-size:${pt}pt">${signRows(m).map(r => `<div class="sg-r">${r.map(x => `<div class="sg-c"><div class="sg-g"><span>ลงชื่อ</span><span class="sg-d"></span><span>${esc(x.role)}</span><span class="sg-n">(${x.name ? esc(x.name) : '&nbsp;'.repeat(44)})</span>${x.position ? `<span class="sg-n">${esc(x.position)}</span>` : x.name ? '' : '<span class="sg-n">ตำแหน่ง ............................................</span>'}</div></div>`).join('')}</div>`).join('')}</div>`;
+}
+/** ลดขนาดตัวอักษรจนชื่อ ตำแหน่ง และเส้นลงชื่ออยู่ในช่องพอดี */
+function fitSign(box, m, max) {
+  const mm = 96 / 25.4;
+  for (let pt = max; pt >= 8; pt -= .5) {
+    box.innerHTML = signHtml(m, pt);
+    if ($$('.sg-c', box).every(c => { const b = c.getBoundingClientRect(); return $('.sg-d', c).getBoundingClientRect().width >= Math.min(28 * mm, b.width * .34) && $$('.sg-n', c).every(x => { const r = x.getBoundingClientRect(); return r.left >= b.left + 2 && r.right <= b.right - 2; }); })) return box.innerHTML;
+  }
+  return box.innerHTML = signHtml(m, 8, true); // ยาวมาก ให้ขึ้นบรรทัดใหม่ได้
+}
+const BLANK = [{ role: 'ประธานกรรมการ' }, { role: 'กรรมการ' }, { role: 'กรรมการ' }];
+const OLD_SCRIPT = () => `<div class="card"><p class="note warn">เมนูนี้ต้องใช้ script.gs รุ่น ${SCRIPT_VERSION}${isAdmin() ? '' : ' กรุณาแจ้งแอดมินให้อัปเดต'}</p>${isAdmin() ? '<a class="btn pri" href="#/settings/database">ไปหน้าอัปเดตสคริปต์</a>' : ''}</div>`;
+
+function sCommittee(id) {
+  if (!S.committees) { $('#st').innerHTML = OLD_SCRIPT(); return; }
+  const cur = S.committees.find(c => c.id === id), m = cur ? cur.members.map(x => ({ ...x })) : BLANK.map(x => ({ ...x, name: '', position: '' }));
+  $('#st').innerHTML = `<p class="soft">ใช้ลงชื่อท้ายรายงานตอนพิมพ์รายการ แอดมินและเจ้าหน้าที่เพิ่มหรือแก้ไขได้ ทำได้หลายชุด เช่น ชุดตรวจสอบประจำปี ชุดจำหน่าย</p>
+  <form class="card" id="cf"><h2>${cur ? 'แก้ไขชุดกรรมการ' : 'เพิ่มชุดกรรมการ'}</h2><label class="f"><span>ชื่อชุด</span><input name="cname" required maxlength="100" value="${esc(cur?.name)}" placeholder="เช่น คณะกรรมการตรวจสอบพัสดุประจำปี 2569"></label>
+  <div id="mem" style="margin-top:14px"></div><button type="button" class="btn" id="madd">เพิ่มกรรมการ</button>
+  <h3 style="font-size:1rem;margin:20px 0 6px">ตัวอย่างการจัดวาง</h3><div style="border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 8px 14px;overflow-x:auto"><style>${SIGN_CSS}</style><div id="cpv" style="min-width:640px"></div></div>
+  <p class="note bad" id="cerr" role="alert" hidden style="margin:14px 0 0"></p><div class="row" style="margin-top:16px"><button class="btn pri">บันทึกชุดกรรมการ</button>${cur ? '<button type="button" class="btn" id="cx">ยกเลิก</button>' : ''}</div>
+  <datalist id="dl-role"><option value="กรรมการ"><option value="กรรมการและเลขานุการ"><option value="กรรมการและผู้ช่วยเลขานุการ"></datalist><datalist id="dl-pp">${S.lookups.persons.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist></form>
+  <div class="tbl"><table><thead><tr><th>ชุดกรรมการ</th><th>รายชื่อ</th><th></th></tr></thead><tbody>${S.committees.map(c => `<tr><td><b>${esc(c.name)}</b></td><td class="small">${c.members.map(x => `${esc(x.name)} <span class="soft">${esc(x.role)}</span>`).join('<br>')}</td><td class="n"><button class="btn" data-ce="${esc(c.id)}">แก้ไข</button> <button class="btn bad" data-cd="${esc(c.id)}">ลบ</button></td></tr>`).join('') || '<tr><td colspan="3" class="soft">ยังไม่มีชุดกรรมการ</td></tr>'}</tbody></table></div>`;
+  const pv = () => fitSign($('#cpv'), m, 12);
+  const draw = () => {
+    $('#mem').innerHTML = m.map((x, i) => `<div data-i="${i}" style="border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:10px"><div class="row" style="justify-content:space-between;margin-bottom:8px"><b>${i ? 'กรรมการคนที่ ' + i : 'ประธาน (อยู่คนแรกเสมอ)'}</b><div class="row">${i > 1 ? '<button type="button" class="btn" data-up>เลื่อนขึ้น</button>' : ''}${i && i < m.length - 1 ? '<button type="button" class="btn" data-dn>เลื่อนลง</button>' : ''}${i ? '<button type="button" class="btn bad" data-rm>เอาออก</button>' : ''}</div></div>
+    <div class="filters" style="margin:0"><label class="f"><span>ชื่อ-สกุล (ใส่คำนำหน้าด้วย)</span><input data-k="name" list="dl-pp" value="${esc(x.name)}" autocomplete="off" placeholder="นายสมชาย ใจดี"></label><label class="f"><span>ตำแหน่ง</span><input data-k="position" value="${esc(x.position)}" autocomplete="off" placeholder="เจ้าพนักงานพัสดุชำนาญงาน"></label><label class="f"><span>ลงชื่อในฐานะ</span><input data-k="role" ${i ? 'list="dl-role"' : ''} value="${esc(x.role)}" autocomplete="off"></label></div></div>`).join('');
+    $$('#mem [data-i]').forEach(b => {
+      const i = +b.dataset.i, on = (q, f) => { if ($(q, b)) $(q, b).onclick = () => { f(); draw(); }; };
+      on('[data-up]', () => { [m[i - 1], m[i]] = [m[i], m[i - 1]]; }); on('[data-dn]', () => { [m[i + 1], m[i]] = [m[i], m[i + 1]]; }); on('[data-rm]', () => m.splice(i, 1));
+      $$('[data-k]', b).forEach(e => e.oninput = () => {
+        m[i][e.dataset.k] = e.value; $('#cerr').hidden = true;
+        const p = e.dataset.k === 'name' && S.lookups.persons.find(y => y.name === e.value); if (p && p.extra && !m[i].position) $('[data-k=position]', b).value = m[i].position = p.extra;
+        pv();
+      });
+    });
+    $('#madd').disabled = m.length >= 12; pv();
+  };
+  $('#madd').onclick = () => { m.push({ role: 'กรรมการ', name: '', position: '' }); draw(); $('#mem [data-i]:last-child [data-k=name]').focus(); };
+  if ($('#cx')) $('#cx').onclick = () => sCommittee();
+  $('#cf').onsubmit = ev => {
+    ev.preventDefault(); const er = $('#cerr'); er.hidden = true;
+    busy($('.pri', ev.target), async () => {
+      try {
+        const miss = m.findIndex(x => !x.name.trim()); if (miss >= 0) throw new Error((miss ? `กรรมการคนที่ ${miss}` : 'ประธาน') + ' ยังไม่ได้ใส่ชื่อ ถ้าไม่ใช้ให้กด "เอาออก"');
+        const r = await api('saveCommittee', { id: cur?.id, name: ev.target.elements.cname.value, members: m }); S.committees = r.committees; toast('บันทึกชุดกรรมการแล้ว'); sCommittee(); scrollTo(0, 0);
+      } catch (e) { er.textContent = 'บันทึกไม่ได้: ' + e.message; er.hidden = false; }
+    });
+  };
+  $$('[data-ce]').forEach(b => b.onclick = () => { sCommittee(b.dataset.ce); scrollTo(0, 0); });
+  $$('[data-cd]').forEach(b => b.onclick = () => { const c = S.committees.find(x => x.id === b.dataset.cd); if (confirm(`ลบชุด "${c.name}"?`)) busy(b, async () => { S.committees = (await api('deleteCommittee', { id: c.id })).committees; sCommittee(); toast('ลบแล้ว'); }); });
+  draw();
 }
 
 // ---------- ตั้งค่า ----------
 function vSettings(tab) {
   if (!tab || (!isAdmin() && ['import', 'data', 'database'].includes(tab))) tab = 'years';
-  const tabs = [...Object.entries(LOOK).map(([k, v]) => [k, v[0]]), ['users', 'ผู้ใช้งานระบบ'], ...(isAdmin() ? [['import', 'นำเข้า Excel'], ['data', 'จัดการข้อมูล'], ['database', 'ฐานข้อมูล']] : [])];
+  const tabs = [...Object.entries(LOOK).map(([k, v]) => [k, v[0]]), ['committee', 'กรรมการลงชื่อ'], ['users', 'ผู้ใช้งานระบบ'], ...(isAdmin() ? [['import', 'นำเข้า Excel'], ['data', 'จัดการข้อมูล'], ['database', 'ฐานข้อมูล']] : [])];
   page(`<div class="head"><h1>ตั้งค่า</h1><a class="btn mob" href="#/account">บัญชีของฉัน</a></div><div class="tabs">${tabs.map(([k, t]) => `<a href="#/settings/${k}" class="${k === tab ? 'on' : ''}">${t}</a>`).join('')}</div><div id="st"></div>`, 'settings');
   const on = $('.tabs .on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
-  if (LOOK[tab]) sLookup(tab); else if (tab === 'users') sUsers(); else if (tab === 'import') sImport(); else if (tab === 'data') sData(); else sDatabase();
+  if (LOOK[tab]) sLookup(tab); else if (tab === 'committee') sCommittee(); else if (tab === 'users') sUsers(); else if (tab === 'import') sImport(); else if (tab === 'data') sData(); else sDatabase();
 }
 const HELP = {
   years: 'ปีงบประมาณของการนำเข้าครุภัณฑ์ ใส่เป็น พ.ศ. 4 หลัก', categories: 'กลุ่มใหญ่ เช่น ครุภัณฑ์คอมพิวเตอร์ ครุภัณฑ์สำนักงาน', kinds: 'ชนิดย่อยที่อยู่ในประเภท เช่น โน้ตบุ๊ก อยู่ในครุภัณฑ์คอมพิวเตอร์',
@@ -917,7 +1031,7 @@ function sImport() {
   };
   // ---- แถวที่มีปัญหา: ยืนยันนำเข้า หรือแก้ไขก่อน (fix = เฉพาะช่องที่แก้, okay = ข้อปัญหาที่ยืนยันแล้ว) ----
   const build = () => {
-    const ready = [], issues = [], seen = {}, have = new Set(S.assets.map(a => a.no)), skip = $('#dup').value === 'skip';
+    const ready = [], issues = [], seen = {}, have = new Map(S.assets.map(a => [noKey(a.no), a])), dups = [], skip = $('#dup').value === 'skip';
     let dup = 0;
     body().forEach(({ r, line }) => {
       const d = {}, pr = [], e = fix[line] || {}, bad = (k, msg, fatal) => pr.push({ k, msg, fatal, raw: map[k] === undefined ? '' : r[map[k]] });
@@ -931,14 +1045,15 @@ function sImport() {
         d[k] = v;
       });
       Object.entries(e).forEach(([k, v]) => { if (v !== '') d[k] = v; });
-      const old = have.has(d.no);
+      const old = d.no ? have.get(noKey(d.no)) : null;
       if (!d.no) bad('no', 'ไม่มีเลขที่ครุภัณฑ์', true);
       else if (!/^[0-9A-Za-z][0-9A-Za-z\-/.]*$/.test(d.no)) bad('no', `เลขที่ "${d.no}" มีอักขระที่ใช้ไม่ได้`, true);
-      else if (seen[d.no]) bad('no', `เลขที่ ${d.no} ซ้ำกับแถว ${seen[d.no]} ในไฟล์`, true);
-      else seen[d.no] = line;
+      else if (seen[noKey(d.no)]) bad('no', `เลขที่ ${d.no} ซ้ำกับแถว ${seen[noKey(d.no)]} ในไฟล์`, true);
+      else seen[noKey(d.no)] = line;
       const fatal = pr.some(x => x.fatal), quiet = old && skip && !fatal; // มีในระบบแล้วและเลือก "ข้าม" จึงไม่ต้องถาม
       const sig = line + '|' + pr.map(x => x.msg).join('|'), row = { line, data: d, pr, sig, fatal, ok: !fatal && okay.has(sig), edited: line in fix };
-      if (!quiet && (pr.length || row.edited)) issues.push(row);
+      if ((!quiet && (pr.length || row.edited)) || editing === line) issues.push(row);
+      if (old && !fatal) dups.push({ line, data: d, old });
       if (pr.length && !quiet && !row.ok) return;
       if (old) dup++;
       const out = { ...d };
@@ -947,9 +1062,9 @@ function sImport() {
       ready.push({ line, data: out });
     });
     const fresh = Object.entries(LOOK).map(([k, [t, f]]) => [t, [...new Set(ready.map(o => o.data[f]).filter(Boolean))].filter(v => !S.lookups[k].some(x => x.name === String(v)))]).filter(x => x[1].length);
-    return { ready, issues, dup, fresh };
+    return { ready: ready.sort((a, b) => by(SORTS.std)(a.data, b.data)), issues, dup, fresh, dups };
   };
-  const held = x => x.pr.length > 0 && !x.ok;
+  const held = x => x.pr.length > 0 && !x.ok; // แถวที่ยังรอผู้ใช้ตัดสินใจ
   const editForm = x => `<form data-ef="${x.line}" style="margin-top:12px"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px">${FIELDS.map(([k, l]) => {
     const p = x.pr.find(y => y.k === k), look = Object.keys(LOOK).find(y => LOOK[y][1] === k), type = k === 'acquired' ? 'date' : k === 'price' || k === 'life' ? 'number' : 'text';
     return `<label class="f"><span>${l}${k === 'no' ? ' *' : ''}</span><input name="${k}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(x.data[k])}" ${look && k !== 'year' ? `list="dl-${look}"` : ''} autocomplete="off" ${p ? 'style="border:2px solid var(--bad)"' : ''}><small>${p ? `<span style="color:var(--bad)">ในไฟล์: ${esc(p.raw) || '(ว่าง)'}</span> ` : ''}${k === 'acquired' ? `<span data-dh>${esc(fullDate(x.data.acquired))}</span>` : ''}</small></label>`;
@@ -958,10 +1073,34 @@ function sImport() {
     <div><b>แถว ${x.line}</b> <span class="mono">${esc(x.data.no)}</span> ${esc(x.data.name)}</div>
     ${x.pr.map(p => `<div ${x.ok ? '' : 'style="color:var(--bad)"'}>${esc(p.msg)}${p.fatal ? '' : ' <span class="soft">— ถ้ายืนยัน ช่องนี้จะเว้นว่าง</span>'}</div>`).join('')}
     ${editing === x.line ? editForm(x) : `<div class="row" style="margin-top:8px">${x.pr.length ? (x.ok ? '<b style="color:#1f6b4f">✓ ยืนยันแล้ว จะนำเข้า</b><button class="btn" data-un>ยกเลิกการยืนยัน</button>' : x.fatal ? '<span class="soft small">ต้องแก้ไขก่อน จึงจะนำเข้าได้</span>' : '<button class="btn pri" data-ok>ยืนยันการนำเข้า</button>') : '<b style="color:#1f6b4f">✓ แก้ไขแล้ว จะนำเข้า</b>'}<button class="btn" data-ed>${x.edited ? 'แก้ไขอีกครั้ง' : 'แก้ไขข้อมูลก่อนนำเข้า'}</button>${x.edited ? '<button class="btn" data-rs>คืนค่าตามไฟล์</button>' : ''}</div>`}</li>`;
+  const DIFF = FIELDS.map(x => x[0]).filter(k => k !== 'no');
+  const diffs = x => DIFF.filter(k => x.data[k] !== undefined && String(x.data[k]) !== String(x.old[k] ?? ''));
+  const shown = (k, v) => v === '' || v == null ? '(ว่าง)' : k === 'acquired' ? thDate(v) : k === 'price' ? money(v) : v;
+  const dupHtml = (inFile, dups, already, skip) => {
+    const ch = dups.map(x => [x, diffs(x)]), n = ch.filter(x => x[1].length).length, mark = ok => `<b style="color:${ok ? '#1f6b4f' : 'var(--bad)'}">${ok ? '✓' : '!'}</b>`;
+    return `<div style="border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0 0 14px"><h3 style="font-size:1rem;margin:0 0 6px">ตรวจเลขที่ครุภัณฑ์ซ้ำ</h3>
+    <div>${mark(!inFile)} ซ้ำกันเองในไฟล์: <b>${inFile.toLocaleString()}</b> แถว${inFile ? ' (ต้องแก้ไขในรายการแถวที่มีปัญหาด้านล่าง)' : ''}</div>
+    <div>${mark(!dups.length)} ซ้ำกับข้อมูลเดิมในระบบ: <b>${dups.length.toLocaleString()}</b> รายการ${dups.length ? ` ข้อมูลต่างจากเดิม ${n.toLocaleString()} รายการ · ${skip ? 'จะข้ามทั้งหมด' : $('#dup').value === 'fill' ? 'จะเติมเฉพาะช่องที่ยังว่าง' : 'จะใช้ข้อมูลจาก Excel ทับ'} (เปลี่ยนได้ที่ขั้นที่ 4)` : ''}</div>
+    <div>${mark(!already.length)} ข้อมูลเดิมในระบบซ้ำกันเอง: <b>${already.length.toLocaleString()}</b> เลข${already.length ? ` เช่น ${esc(already.slice(0, 5).map(g => g[0].no).join(', '))} <button class="btn" id="seedup">ดูในหน้ารายการ</button>` : ''}</div>
+    ${dups.length ? `<details style="margin-top:8px"><summary>ดูรายการที่ซ้ำกับข้อมูลเดิม</summary><div class="tbl" style="max-height:380px;overflow:auto;margin-top:8px"><table><thead><tr><th class="n">แถว</th><th>เลขที่ครุภัณฑ์</th><th>ในระบบ → ในไฟล์</th><th></th></tr></thead><tbody>${ch.sort((a, b) => b[1].length - a[1].length).slice(0, 300).map(([x, d]) => `<tr><td class="n">${x.line}</td><td class="no mono">${esc(x.data.no)}</td><td class="small">${d.length ? d.map(k => `${LABEL[k]}: ${esc(shown(k, x.old[k]))} → <b>${esc(shown(k, x.data[k]))}</b>`).join('<br>') : '<span class="soft">ข้อมูลตรงกัน</span>'}</td><td class="n"><button class="btn" data-dl="${x.line}">แก้ไขแถวนี้</button></td></tr>`).join('')}</tbody></table></div>${dups.length > 300 ? `<p class="soft small">แสดง 300 จาก ${dups.length.toLocaleString()} รายการ</p>` : ''}</details>` : ''}</div>`;
+  };
+  // ชนิดหนึ่งอยู่ได้ประเภทเดียว ถ้าในไฟล์ขัดกัน ต้องบอกก่อนว่าจะใช้ประเภทใด
+  const kindHtml = (ready, skip) => {
+    const parent = new Map(S.lookups.kinds.filter(k => k.parent).map(k => [k.name, k.parent])), have = new Set(S.assets.map(a => noKey(a.no))), hit = [];
+    ready.forEach(({ line, data: d }) => { if (!d.kind || (skip && have.has(noKey(d.no)))) return; if (!parent.has(d.kind)) { if (d.category) parent.set(d.kind, d.category); } else if (d.category && d.category !== parent.get(d.kind)) hit.push([line, d]); });
+    return hit.length ? `<details class="note warn"><summary>ประเภทกับชนิดไม่ตรงกัน ${hit.length.toLocaleString()} แถว ระบบจะใช้ประเภทตามชนิด</summary><ul class="small">${hit.slice(0, 100).map(([l, d]) => `<li>แถว ${l} ${esc(d.no)}: ชนิด "${esc(d.kind)}" อยู่ใน "${esc(parent.get(d.kind))}" แต่ในไฟล์เป็น "${esc(d.category)}"</li>`).join('')}</ul></details>` : '';
+  };
+  const orderHtml = (ready, skip) => {
+    const have = new Set(S.assets.map(a => noKey(a.no))), add = ready.filter(x => !have.has(noKey(x.data.no)));
+    if (!add.length) return '';
+    const all = [...S.assets, ...add.map(x => x.data)].sort(by(SORTS.std)), at = new Map(all.map((a, i) => [a, i + 1]));
+    return `<details style="margin:0 0 14px"><summary>ดูลำดับหลังนำเข้า (เรียง ${sortText('std')})</summary><div class="tbl" style="margin-top:8px"><table><thead><tr><th class="n">ลำดับที่ใหม่</th><th class="n">ปี</th><th>เลขที่ครุภัณฑ์</th><th>ประเภท</th><th>ชนิด</th><th>รายการ</th></tr></thead><tbody>${add.slice(0, 20).map(({ data: a }) => `<tr><td class="n">${at.get(a)}</td><td class="n">${yearOf(a) === 9999 ? '–' : yearOf(a)}</td><td class="no mono">${esc(a.no)}</td><td>${esc(a.category)}</td><td>${esc(a.kind)}</td><td>${esc(a.name)}</td></tr>`).join('')}</tbody></table></div>${add.length > 20 ? `<p class="soft small">แสดง 20 รายการแรกจาก ${add.length.toLocaleString()}</p>` : ''}</details>`;
+  };
   const check = () => {
     if (map.no === undefined) { $('#chk').innerHTML = '<p class="note warn">กรุณาจับคู่คอลัมน์ "เลขที่ครุภัณฑ์" ก่อน</p>'; return; }
-    const { ready, issues, dup, fresh } = build(), wait = issues.filter(held), can = wait.filter(x => !x.fatal), y = scrollY, skip = $('#dup').value === 'skip', n = ready.length - (skip ? dup : 0);
+    const { ready, issues, dup, fresh, dups } = build(), inFile = issues.filter(x => x.pr.some(p => /ซ้ำกับแถว/.test(p.msg))).length, already = dupGroups(), wait = issues.filter(held), can = wait.filter(x => !x.fatal), y = scrollY, skip = $('#dup').value === 'skip', n = ready.length - (skip ? dup : 0);
     $('#chk').innerHTML = `<div class="card"><h2>5. ตรวจก่อนนำเข้า</h2><p>พร้อมนำเข้า <b>${(ready.length - dup).toLocaleString()}</b> รายการใหม่${dup ? ` · มีในระบบแล้ว <b>${dup.toLocaleString()}</b> รายการ${skip ? ' (จะข้าม)' : ''}` : ''}</p>
+    ${dupHtml(inFile, dups, already, skip)}${kindHtml(ready, skip)}${orderHtml(ready, skip)}
     ${fresh.length ? `<p>จะเพิ่มในหน้าตั้งค่าให้อัตโนมัติ:</p><ul class="small">${fresh.map(([t, v]) => `<li>${t} ${v.length} รายการ: ${esc(v.slice(0, 12).join(', '))}${v.length > 12 ? ' …' : ''}</li>`).join('')}</ul>` : ''}
     ${issues.length ? `<div style="margin:16px 0"><h3 style="font-size:1rem;margin:0 0 6px">แถวที่มีปัญหา ${issues.length.toLocaleString()} แถว · รอยืนยันหรือแก้ไข <span id="nwait">${wait.length.toLocaleString()}</span> แถว</h3>
     ${can.length > 1 ? `<p><button class="btn" id="okall">ยืนยันการนำเข้าทั้งหมดที่ยืนยันได้ (${can.length.toLocaleString()} แถว)</button></p>` : ''}
@@ -970,11 +1109,13 @@ function sImport() {
     ${wait.length ? `<p class="note warn">อีก ${wait.length.toLocaleString()} แถวยังไม่ได้ยืนยันหรือแก้ไข จะยังไม่ถูกนำเข้าในรอบนี้</p>` : ''}
     <button class="btn pri" id="doimp" ${n ? '' : 'disabled'}>นำเข้า ${n.toLocaleString()} รายการ</button></div>`;
     scrollTo(0, y);
-    const by = new Map(issues.map(x => [x.line, x]));
+    const rowOf = new Map(issues.map(x => [x.line, x]));
+    if ($('#seedup')) $('#seedup').onclick = () => { S.filter = { status: '*', flag: 'dup' }; S.q = ''; location.hash = '#/list'; };
+    $$('[data-dl]').forEach(b => b.onclick = () => { editing = +b.dataset.dl; issShown = Math.max(issShown, 9999); check(); const t = $('[data-ef] [name=no]'); if (t) { t.scrollIntoView({ block: 'center' }); t.focus(); } });
     if ($('#okall')) $('#okall').onclick = () => { can.forEach(x => okay.add(x.sig)); check(); };
     if ($('#imore')) $('#imore').onclick = () => { issShown += 100; check(); };
     $$('#iss > li').forEach(li => {
-      const x = by.get(+li.dataset.line), on = (s, f) => { const b = $(s, li); if (b) b.onclick = f; };
+      const x = rowOf.get(+li.dataset.line), on = (s, f) => { const b = $(s, li); if (b) b.onclick = f; };
       on('[data-ok]', () => { okay.add(x.sig); check(); }); on('[data-un]', () => { okay.delete(x.sig); check(); });
       on('[data-ed]', () => { editing = x.line; check(); const bad = x.pr[0] && $(`[data-ef] [name="${x.pr[0].k}"]`); if (bad) bad.focus(); });
       on('[data-rs]', () => { delete fix[x.line]; check(); }); on('[data-ec]', () => { editing = 0; check(); });
@@ -1000,12 +1141,21 @@ function sImport() {
           await api('saveMeta', { dateFmt: outFmt });
         }
       }
-      const r = await api('importAssets', { rows: ready, dupMode: $('#dup').value }); await load();
+      const before = S.assets.length, r = await api('importAssets', { rows: ready, dupMode: $('#dup').value }); await load();
+      // ตรวจหลังนำเข้าจากข้อมูลที่อ่านกลับมาจากฐานข้อมูลจริง
+      const keys = new Set(S.assets.map(a => noKey(a.no))), lost = ready.filter(x => !keys.has(noKey(x.data.no))), after = dupGroups(), sumOk = S.assets.length === before + r.added;
+      const line = (ok, t) => `<div><b style="color:${ok ? '#1f6b4f' : 'var(--bad)'}">${ok ? '✓' : '!'}</b> ${t}</div>`;
       const miss = S.assets.filter(a => missing(a).length).length; opt = { dup: $('#dup').value, dst: $('#dst').value, fy: $('#fy').checked };
       $('#im').innerHTML = `<div class="card"><h2>นำเข้าเสร็จแล้ว</h2><p>เพิ่มใหม่ <b>${r.added.toLocaleString()}</b> · ปรับปรุง <b>${r.updated}</b> · ข้าม <b>${r.skipped}</b>${r.errors.length ? ` · ไม่สำเร็จ <b>${r.errors.length}</b>` : ''}</p>${r.errors.length ? `<ul class="small">${r.errors.slice(0, 100).map(x => `<li>แถว ${esc(x.line)}: ${esc(x.error)}</li>`).join('')}</ul>` : ''}
+      <div style="border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0 0 14px"><h3 style="font-size:1rem;margin:0 0 6px">ตรวจสอบหลังนำเข้า</h3>
+      ${line(sumOk, `จำนวนในระบบ: เดิม ${before.toLocaleString()} + ใหม่ ${r.added.toLocaleString()} = ${S.assets.length.toLocaleString()} รายการ${sumOk ? '' : ' (ไม่ตรงกัน อาจมีผู้อื่นบันทึกพร้อมกัน)'}`)}
+      ${line(!lost.length, lost.length ? `ไม่พบในระบบ ${lost.length} แถว: ${lost.slice(0, 20).map(x => x.line).join(', ')}` : 'ทุกแถวที่นำเข้าอยู่ในระบบแล้ว')}
+      ${line(!after.length, after.length ? `เลขที่ครุภัณฑ์ซ้ำ ${after.length} เลข: ${esc(after.slice(0, 10).map(g => g[0].no).join(', '))} <button class="btn" id="seedup2">ดูในหน้ารายการ</button>` : 'ไม่มีเลขที่ครุภัณฑ์ซ้ำทั้งข้อมูลเดิมและใหม่')}
+      ${line(true, `เรียงลำดับใหม่ทั้งทะเบียนแล้ว: ${sortText('std')}`)}</div>
       ${wait.length ? `<p class="note warn">ยังไม่ได้นำเข้า ${wait.length.toLocaleString()} แถว: แถวที่ ${wait.slice(0, 30).map(x => x.line).join(', ')}${wait.length > 30 ? ' …' : ''}</p>` : ''}
       <div class="row">${wait.length ? '<button class="btn pri" id="gb">กลับไปจัดการแถวที่เหลือ</button>' : ''}<button class="btn ${wait.length ? '' : 'pri'}" id="gm">ดูรายการที่ข้อมูลยังไม่ครบ (${miss.toLocaleString()})</button></div></div>`;
       $('#gm').onclick = () => { S.filter = { status: '*', flag: 'miss' }; S.q = ''; location.hash = '#/list'; };
+      if ($('#seedup2')) $('#seedup2').onclick = () => { S.filter = { status: '*', flag: 'dup' }; S.q = ''; location.hash = '#/list'; };
       if ($('#gb')) $('#gb').onclick = () => { opt.dup = 'skip'; draw(sheetName); $('#chk').scrollIntoView(); };
     });
   };
