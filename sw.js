@@ -1,5 +1,5 @@
 // ทำให้ติดตั้งเป็นแอปได้ และเปิดหน้าเว็บได้เร็ว ข้อมูลครุภัณฑ์ไม่ถูกเก็บไว้ในนี้
-const CACHE = 'krupan-v3';
+const CACHE = 'krupan-v4';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'manifest.webmanifest', 'logo.png', 'icon-64.png', 'icon-192.png',
   'lib/qrcode.js', 'lib/JsBarcode.code128.min.js', 'lib/zxing-reader.js', 'lib/zxing_reader.wasm',
   'lib/ibm-plex-sans-thai-looped-thai-400-normal.woff2', 'lib/ibm-plex-sans-thai-looped-thai-600-normal.woff2',
