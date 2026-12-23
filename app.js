@@ -118,7 +118,7 @@ const ICON = {
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 
 // ---------- ติดตั้งเป็นแอป (PWA) ----------
-const APP_VERSION = '1.13', SCRIPT_VERSION = '1.4';
+const APP_VERSION = '1.14', SCRIPT_VERSION = '1.4';
 let installEvt = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -294,7 +294,25 @@ function vAccount() {
 const F_LOOK = [['years', 'year'], ['categories', 'category'], ['kinds', 'kind'], ['sources', 'source'], ['depts', 'dept'], ['persons', 'person']];
 const F_TEXT = [['no', 'เลขที่ครุภัณฑ์'], ['name', 'รายการครุภัณฑ์'], ['sourceNo', 'เลขครุภัณฑ์จากแหล่งที่มา']];
 const F_NUM = [['seq', 'ลำดับที่'], ['price', 'ราคาต่อหน่วย (บาท)'], ['life', 'อายุการใช้งาน (ปี)'], ['age', 'อายุการใช้งานปัจจุบัน (ปี)']];
-const F_FLAG = { miss: 'ข้อมูลยังไม่ครบ', old: 'เกินอายุการใช้งาน', ok: 'ยังไม่เกินอายุการใช้งาน', dup: 'เลขที่ครุภัณฑ์ซ้ำกัน' };
+// ---------- เลขที่ครุภัณฑ์ชั่วคราว: ขึ้นต้นด้วย TMP- ใช้ระหว่างรอเลขจริง ----------
+const isTemp = no => /^TMP-/i.test(String(no || ''));
+const asTemp = no => isTemp(no) ? String(no).toUpperCase() : 'TMP-' + no;
+function nextTemp(taken = []) {
+  const y = new Date().getFullYear() + 543, used = new Set([...S.assets.map(a => noKey(a.no)), ...taken.map(noKey)]);
+  for (let i = 1; ; i++) { const n = `TMP-${y}-${String(i).padStart(4, '0')}`; if (!used.has(n)) return n; }
+}
+const tempTag = no => isTemp(no) ? ' <span class="st s1">เลขชั่วคราว</span>' : '';
+/** หน้าต่างถามแบบมีปุ่มให้เลือก คืนค่าปุ่มที่กด หรือ null ถ้าปิด */
+function ask(title, html, buttons) {
+  return new Promise(ok => {
+    const d = document.createElement('dialog'); let v = null;
+    d.style.cssText = 'border:0;border-radius:12px;padding:22px;max-width:min(94vw,480px);color:var(--ink)';
+    d.innerHTML = `<h2>${title}</h2><div>${html}</div><div style="display:grid;gap:8px;margin-top:16px">${buttons.map(([k, t, c]) => `<button class="btn ${c || ''}" data-v="${k}" style="justify-content:flex-start;text-align:left;min-height:52px">${t}</button>`).join('')}<button class="btn" data-v="">ยกเลิก</button></div>`;
+    $$('[data-v]', d).forEach(b => b.onclick = () => { v = b.dataset.v || null; d.close(); });
+    d.onclose = () => { d.remove(); ok(v); }; document.body.append(d); d.showModal();
+  });
+}
+const F_FLAG = { miss: 'ข้อมูลยังไม่ครบ', old: 'เกินอายุการใช้งาน', ok: 'ยังไม่เกินอายุการใช้งาน', dup: 'เลขที่ครุภัณฑ์ซ้ำกัน', temp: 'เลขที่ครุภัณฑ์ชั่วคราว' };
 const canSee = k => S.user || !['price', 'person', 'sourceNo'].includes(k);
 const numOf = (a, k) => k === 'age' ? (months(a.acquired) === null ? null : Math.floor(months(a.acquired) / 12)) : a[k] === '' || a[k] == null ? null : Number(a[k]);
 const isMulti = t => /,|ถึง|~/.test(t);
@@ -308,7 +326,7 @@ function filtered(ignoreStatus, f = S.filter, text = S.q) {
     && F_NUM.every(([k]) => { const lo = f[k + '0'], hi = f[k + '1']; if (!has(lo) && !has(hi)) return true; const v = numOf(a, k); return v !== null && (!has(lo) || v >= +lo) && (!has(hi) || v <= +hi); })
     && ((!f.date0 && !f.date1) || (a.acquired && (!f.date0 || a.acquired >= f.date0) && (!f.date1 || a.acquired <= f.date1)))
     && (!f.blank || a[f.blank] === '' || a[f.blank] == null)
-    && (!f.flag || (f.flag === 'miss' ? missing(a).length : f.flag === 'dup' ? dups.has(a) : f.flag === 'old' ? overLife(a) : !overLife(a) && a.acquired && a.life !== ''))
+    && (!f.flag || (f.flag === 'miss' ? missing(a).length : f.flag === 'dup' ? dups.has(a) : f.flag === 'temp' ? isTemp(a.no) : f.flag === 'old' ? overLife(a) : !overLife(a) && a.acquired && a.life !== ''))
     && q.every(w => [a.no, a.name, a.sourceNo, a.person, a.dept, a.kind].some(v => String(v || '').toLowerCase().includes(w)))));
 }
 /** เงื่อนไขที่ใช้อยู่ เป็นคู่ [ช่องที่ต้องล้าง, ข้อความ] */
@@ -433,7 +451,7 @@ function vAsset(id) {
   const show = { acquired: thDate(a.acquired), price: a.price === '' ? '' : money(a.price) + ' บาท', life: a.life === '' ? '' : a.life + ' ปี' };
   const u = S.user, shown = FIELDS.filter(([k]) => !['no', 'name', 'status'].includes(k) && (u || a[k] !== undefined));
   page(`<div class="head"><a href="#/list">← รายการครุภัณฑ์</a><div class="row">${u ? `<a class="btn" id="lb1" href="#/labels/print">พิมพ์ป้าย</a><a class="btn pri" href="#/edit/${esc(a.id)}">แก้ไขข้อมูล</a>` : '<a class="btn pri" id="li" href="#/login">เข้าสู่ระบบเพื่อแก้ไข</a>'}</div></div>
-  <div class="card plate"><div class="qr">${qrSvg(a.no)}</div><div><div class="mono big">${esc(a.no)}</div><h1>${esc(a.name) || 'ไม่มีชื่อรายการ'}</h1><div style="margin-top:8px">${chip(a.status)} ${overLife(a) ? '<span class="flag">เกินอายุการใช้งาน</span>' : ''}</div></div></div>
+  <div class="card plate"><div class="qr">${qrSvg(a.no)}</div><div><div class="mono big">${esc(a.no)}</div>${isTemp(a.no) ? '<p class="note warn" style="margin:6px 0">เลขชั่วคราว รอเลขจริง เมื่อได้เลขจริงแล้วให้กด "แก้ไขข้อมูล" เปลี่ยนเลข แล้วพิมพ์ป้ายใหม่</p>' : ''}<h1>${esc(a.name) || 'ไม่มีชื่อรายการ'}</h1><div style="margin-top:8px">${chip(a.status)} ${overLife(a) ? '<span class="flag">เกินอายุการใช้งาน</span>' : ''}</div></div></div>
   ${u ? `<form class="card row" id="qs"><label class="f" style="flex:1;min-width:200px"><span>เปลี่ยนสภาพปัจจุบัน</span><select name="s">${opts('statuses', a.status, 'เลือกสภาพ')}</select></label><button class="btn pri" style="align-self:end">บันทึกสภาพ</button></form>` : ''}
   <div class="card"><dl>${shown.map(([k, l]) => { const v = show[k] ?? a[k]; return `<div><dt>${l}</dt><dd class="${v === '' && u && k !== 'sourceNo' ? 'miss' : ''}">${v === '' || v == null ? (u && k !== 'sourceNo' ? 'ยังไม่ได้กรอก' : '–') : esc(v)}</dd></div>` + (k === 'life' ? `<div><dt>อายุการใช้งานปัจจุบัน</dt><dd>${ageText(a.acquired) || '–'}</dd></div>` : ''); }).join('')}</dl></div>
   ${u ? `<div class="card"><h2>ประวัติ</h2><ul class="log" id="hist"><li class="soft">กำลังโหลด…</li></ul></div>` : ''}
@@ -651,7 +669,8 @@ function lPrint() {
     store.set('lt', G.t); store.set('ls', $('#ls').value);
     LJ.page = Math.max(0, Math.min(LJ.page, G.pages - 1));
     $('#jcount').textContent = J.list.length; $('#lob').hidden = per === 1;
-    $('#lsum').innerHTML = `<div class="soft small">พิมพ์เรียงตาม ${sortText(sortKey())} (เปลี่ยนได้ที่แท็บเลือกรายการ)</div>ติ๊กเลือกไว้ <b>${J.ticked}</b> · จากเลขที่ใส่ <b>${J.typed}</b> · รวมไม่ซ้ำ <b>${J.list.length}</b> รายการ ${J.ticked ? '<button type="button" class="btn" id="lx">ล้างที่ติ๊กไว้</button>' : ''}${J.bad.length ? `<p class="note bad" style="margin:10px 0 0">ไม่พบในระบบ: ${esc(J.bad.join(', '))}</p>` : ''}`;
+    const tmp = labelJob().list.filter(a => isTemp(a.no)).length;
+    $('#lsum').innerHTML = (tmp ? `<p class="note warn" style="margin:0 0 8px">มีเลขชั่วคราว ${tmp} รายการ ป้ายนี้ต้องพิมพ์ใหม่เมื่อได้เลขจริง</p>` : '') + `<div class="soft small">พิมพ์เรียงตาม ${sortText(sortKey())} (เปลี่ยนได้ที่แท็บเลือกรายการ)</div>ติ๊กเลือกไว้ <b>${J.ticked}</b> · จากเลขที่ใส่ <b>${J.typed}</b> · รวมไม่ซ้ำ <b>${J.list.length}</b> รายการ ${J.ticked ? '<button type="button" class="btn" id="lx">ล้างที่ติ๊กไว้</button>' : ''}${J.bad.length ? `<p class="note bad" style="margin:10px 0 0">ไม่พบในระบบ: ${esc(J.bad.join(', '))}</p>` : ''}`;
     if ($('#lx')) $('#lx').onclick = () => { LJ.ids.clear(); again(); };
     $('#lerr').innerHTML = J.err ? `<p class="note bad">${esc(J.err)}</p>` : n && J.start ? `<p class="note warn">ข้าม ${J.start} รายการแรก เริ่มพิมพ์ที่รายการที่ ${J.start + 1}: <span class="mono">${esc(J.list[J.start].no)}</span></p>` : '';
     $('#go').disabled = !n; $('#go').textContent = n ? `พิมพ์ ${n.toLocaleString()} ดวง (${G.pages.toLocaleString()} แผ่น)` : 'พิมพ์';
@@ -1051,7 +1070,7 @@ function sImport() {
       else if (seen[noKey(d.no)]) bad('no', `เลขที่ ${d.no} ซ้ำกับแถว ${seen[noKey(d.no)]} ในไฟล์`, true);
       else seen[noKey(d.no)] = line;
       const fatal = pr.some(x => x.fatal), quiet = old && skip && !fatal; // มีในระบบแล้วและเลือก "ข้าม" จึงไม่ต้องถาม
-      const sig = line + '|' + pr.map(x => x.msg).join('|'), row = { line, data: d, pr, sig, fatal, ok: !fatal && okay.has(sig), edited: line in fix };
+      const sig = line + '|' + pr.map(x => x.msg).join('|'), row = { line, fileNo: map.no === undefined ? '' : normNo(r[map.no]), data: d, pr, sig, fatal, ok: !fatal && okay.has(sig), edited: line in fix };
       if ((!quiet && (pr.length || row.edited)) || editing === line) issues.push(row);
       if (old && !fatal) dups.push({ line, data: d, old });
       if (pr.length && !quiet && !row.ok) return;
@@ -1067,10 +1086,10 @@ function sImport() {
   const held = x => x.pr.length > 0 && !x.ok; // แถวที่ยังรอผู้ใช้ตัดสินใจ
   const editForm = x => `<form data-ef="${x.line}" style="margin-top:12px"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px">${FIELDS.map(([k, l]) => {
     const p = x.pr.find(y => y.k === k), look = Object.keys(LOOK).find(y => LOOK[y][1] === k), type = k === 'acquired' ? 'date' : k === 'price' || k === 'life' ? 'number' : 'text';
-    return `<label class="f"><span>${l}${k === 'no' ? ' *' : ''}</span><input name="${k}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(x.data[k])}" ${look && k !== 'year' ? `list="dl-${look}"` : ''} autocomplete="off" ${p ? 'style="border:2px solid var(--bad)"' : ''}><small>${p ? `<span style="color:var(--bad)">ในไฟล์: ${esc(p.raw) || '(ว่าง)'}</span> ` : ''}${k === 'acquired' ? `<span data-dh>${esc(fullDate(x.data.acquired))}</span>` : ''}</small></label>`;
+    return `<label class="f"><span>${l}${k === 'no' ? ' *' : ''}</span><input name="${k}" type="${type}" ${type === 'number' ? 'min="0" step="any"' : ''} value="${esc(x.data[k])}" ${look && k !== 'year' ? `list="dl-${look}"` : ''} autocomplete="off" ${p ? 'style="border:2px solid var(--bad)"' : ''}><small>${p ? `<span style="color:var(--bad)">ในไฟล์: ${esc(p.raw) || '(ว่าง)'}</span> ` : ''}${k === 'acquired' ? `<span data-dh>${esc(fullDate(x.data.acquired))}</span>` : ''}</small>${k === 'no' && !x.fileNo ? '<button type="button" class="btn" data-tmp style="margin-top:6px;width:100%">ยังไม่มีเลขจริง ใช้เลขชั่วคราว</button>' : ''}</label>`;
   }).join('')}</div><p class="note bad" data-ee hidden style="margin:10px 0 0"></p><div class="row" style="margin-top:12px"><button class="btn pri">บันทึกการแก้ไข</button><button type="button" class="btn" data-ec>ยกเลิก</button></div></form>`;
   const issueHtml = x => `<li data-line="${x.line}" style="border:1px solid var(--line);border-left:5px solid ${held(x) ? 'var(--scan)' : '#3d8b6d'};border-radius:8px;background:#fff;padding:12px 14px;margin-bottom:10px;list-style:none">
-    <div><b>แถว ${x.line}</b> <span class="mono">${esc(x.data.no)}</span> ${esc(x.data.name)}</div>
+    <div><b>แถว ${x.line}</b> <span class="mono">${esc(x.data.no)}</span>${tempTag(x.data.no)} ${esc(x.data.name)}</div>
     ${x.pr.map(p => `<div ${x.ok ? '' : 'style="color:var(--bad)"'}>${esc(p.msg)}${p.fatal ? '' : ' <span class="soft">— ถ้ายืนยัน ช่องนี้จะเว้นว่าง</span>'}</div>`).join('')}
     ${editing === x.line ? editForm(x) : `<div class="row" style="margin-top:8px">${x.pr.length ? (x.ok ? '<b style="color:#1f6b4f">✓ ยืนยันแล้ว จะนำเข้า</b><button class="btn" data-un>ยกเลิกการยืนยัน</button>' : x.fatal ? '<span class="soft small">ต้องแก้ไขก่อน จึงจะนำเข้าได้</span>' : '<button class="btn pri" data-ok>ยืนยันการนำเข้า</button>') : '<b style="color:#1f6b4f">✓ แก้ไขแล้ว จะนำเข้า</b>'}<button class="btn" data-ed>${x.edited ? 'แก้ไขอีกครั้ง' : 'แก้ไขข้อมูลก่อนนำเข้า'}</button>${x.edited ? '<button class="btn" data-rs>คืนค่าตามไฟล์</button>' : ''}</div>`}</li>`;
   const DIFF = FIELDS.map(x => x[0]).filter(k => k !== 'no');
@@ -1129,8 +1148,14 @@ function sImport() {
           if (String(v) !== String(x.data[k] ?? '') || x.pr.some(p => p.k === k && !p.fatal)) e[k] = v; // เก็บเฉพาะช่องที่แก้หรือช่องที่มีปัญหา
         }
         if (!e.no && !x.data.no) return stop('กรุณาใส่เลขที่ครุภัณฑ์');
-        if (Object.keys(e).length) fix[x.line] = e; editing = 0; check();
+        const save = () => { if (Object.keys(e).length) fix[x.line] = e; editing = 0; check(); };
+        // ในไฟล์ไม่มีเลข แต่ผู้ใช้ใส่เลขเอง: ต้องยืนยันว่าเป็นเลขจริงหรือเลขชั่วคราว
+        if (x.fileNo || !e.no || isTemp(e.no) || !/^[0-9A-Za-z][0-9A-Za-z\-/.]*$/.test(e.no)) return save();
+        ask('ยืนยันเลขที่ครุภัณฑ์', `<p>แถว ${x.line} ในไฟล์ไม่มีเลขที่ครุภัณฑ์ และใส่เลขนี้เอง</p><p class="mono" style="font-size:1.3rem;margin:8px 0">${esc(e.no)}</p><p class="soft small" style="margin:0">เลขที่ครุภัณฑ์ใช้ทำป้าย QR และบาร์โค้ด ถ้ายังไม่ใช่เลขจริง ให้เลือกเลขชั่วคราว ระบบจะติดป้าย "เลขชั่วคราว" และกรองหาได้ภายหลัง</p>`,
+          [['real', '<b>เป็นเลขจริง</b>&nbsp;ใช้ทำป้ายได้เลย', 'pri'], ['temp', `<span><b>เป็นเลขชั่วคราว</b> เก็บเป็น <span class="mono">${esc(asTemp(e.no))}</span> ไว้ตรวจสอบก่อนได้เลขจริง</span>`]])
+          .then(v => { if (!v) { f.no.focus(); return; } if (v === 'temp') e.no = asTemp(e.no); save(); });
       };
+      const tb = $('[data-tmp]', form); if (tb) tb.onclick = () => { f.no.value = nextTemp(Object.values(fix).map(y => y.no).filter(Boolean)); f.no.style.border = ''; };
     });
     $('#doimp').onclick = e => busy(e.target, async () => {
       if (editing) throw new Error(`แถว ${editing} ยังแก้ไขค้างอยู่ กรุณากดบันทึกการแก้ไขหรือยกเลิกก่อน`);
